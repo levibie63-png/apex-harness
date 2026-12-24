@@ -95,6 +95,7 @@
     },
     "linux": {
       "category": "Development",
+      "maintainer": "Apex Harness Contributors <371287089+levibie63-png@users.noreply.github.com>",
       "icon": "assets/icon.png",
       "target": [
         { "target": "AppImage", "arch": ["x64"] },

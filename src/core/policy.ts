@@ -9,7 +9,7 @@ export interface Verdict { do: 'allow' | 'ask' | 'block'; reason: string; canAlw
 /** Never run, in any mode, whoever approves it. */
 const BLOCKED: [RegExp, string][] = [
   [/\b(format(\.com)?\s+[a-z]:|diskpart|mkfs(\.\w+)?\b|clear-disk|initialize-disk|format-volume)/i, 'would erase a disk'],
-  [/\brm\s+(-\w+\s+)*(-\w*[rf]\w*\s+)+["']?(\/|~|\/\*|\$HOME|[a-z]:[\\/]?)["']?(\s|$|;|&|\|)/i, 'would delete a whole drive or home folder'],
+  [/\brm\s+(?:-[a-eg-qs-z0-9_]+\s+)*-[a-eg-qs-z0-9_]*[rf]\w*(?:\s+-\w+)*\s+["']?(\/|~|\/\*|\$HOME|[a-z]:[\\/]?)["']?(\s|$|;|&|\|)/i, 'would delete a whole drive or home folder'],
   [/\b(remove-item|ri|del|erase|rd|rmdir)\b[^;|&]*\s["']?([a-z]:[\\/]?(\*|windows|users|program files)?|~|\$home|\$env:userprofile|%userprofile%)["']?\\?(\s|$|;|&|\|)/i, 'would delete a whole drive or home folder'],
   [/vssadmin\s+delete|wbadmin\s+delete|bcdedit\s|wevtutil\s+cl|cipher\s+\/w/i, 'would destroy backups, boot settings or logs'],
   [/set-mppreference|add-mppreference|disable-windowsoptionalfeature.*defender|netsh\s+advfirewall\s+set.*off/i, 'would weaken Windows security'],

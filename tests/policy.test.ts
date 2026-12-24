@@ -43,3 +43,9 @@ test('helpers', () => {
   for (const h of ['example.com', '8.8.8.8', '172.40.0.1']) assert.ok(!privateHost(h), h);
 });
 test('harmless PowerShell options are not mistaken for encoded commands', () => { assert.equal(go('auto', cmd('Set-Content -Path a.txt -Value hi -Encoding utf8')), 'allow'); assert.equal(go('auto', cmd('powershell.exe -NoProfile -EncodedCommand AAAA')), 'ask'); });
+test('rm blocking handles multiple flags without ReDoS backtracking', () => {
+  for (const c of ['rm -v -r -f /', 'rm -f -r ~', 'rm -r -v /']) assert.equal(go('auto', cmd(c)), 'block', c);
+  const start = Date.now();
+  assert.equal(go('auto', cmd(`rm ${'-ff '.repeat(80)}safe.txt`)), 'ask');
+  assert.ok(Date.now() - start < 200, 'policy evaluation stayed linear-time');
+});

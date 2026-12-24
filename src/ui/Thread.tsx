@@ -138,9 +138,28 @@ function Preview({ s }: { s: Session }) {
   useEffect(() => { if (path && !running && !snap) again(k => k + 1); }, [running]); // show the new version as soon as the reply is done
   const activePath = snap ? snap.file : path;
   const site = !snap && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(activePath), text = !snap && /\.(md|markdown)$/i.test(activePath); useEffect(() => { setMd(null); if (text) void tryCall<string>('file.read', { id: s.id, path: activePath }).then(t => setMd(t ?? '')); }, [activePath, n, text]);
-  const src = snap
-    ? `apex-preview://snap.${snap.sessionId}.${snap.snapId}/${snap.file.split('/').map(encodeURIComponent).join('/')}`
-    : site ? activePath : `apex-preview://${s.id}/${activePath.split('/').map(encodeURIComponent).join('/')}`;
+  const src = (() => {
+    if (snap) {
+      return `apex-preview://snap.${encodeURIComponent(snap.sessionId)}.${encodeURIComponent(snap.snapId)}/${snap.file.split('/').map(encodeURIComponent).join('/')}`;
+    }
+    if (!activePath) return '';
+    if (site) {
+      try {
+        const u = new URL(activePath);
+        if ((u.protocol === 'http:' || u.protocol === 'https:') && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
+          const proto = u.protocol === 'https:' ? 'https:' : 'http:';
+          const host = u.hostname === '127.0.0.1' ? '127.0.0.1' : 'localhost';
+          const port = /^\d+$/.test(u.port) ? `:${u.port}` : '';
+          const p = u.pathname.split('/').map(seg => { try { return encodeURIComponent(decodeURIComponent(seg)); } catch { return encodeURIComponent(seg); } }).join('/');
+          const qs = new URLSearchParams(u.search).toString();
+          const hash = u.hash ? `#${encodeURIComponent(u.hash.slice(1))}` : '';
+          return `${proto}//${host}${port}${p}${qs ? `?${qs}` : ''}${hash}`;
+        }
+      } catch {}
+      return '';
+    }
+    return `apex-preview://${encodeURIComponent(s.id)}/${activePath.split('/').map(encodeURIComponent).join('/')}`;
+  })();
   return <aside className="panel preview"><header><form onSubmit={e => { e.preventDefault(); const v = box.trim(); open(/^(localhost|127\.0\.0\.1)/i.test(v) ? `http://${v}` : v.replaceAll('\\', '/').replace(/^\.?\//, '')); }}><input aria-label="What to preview" className="mono" value={snap ? `${snap.label}: ${snap.file}` : box} placeholder="index.html or localhost:5173" readOnly={!!snap} onChange={e => setBox(e.target.value)} /></form><button className="ghost" title="Load again" aria-label="Load again" onClick={() => again(n + 1)}><RotateCw size={14} /></button>{activePath && !snap && <button className="ghost" title={site ? 'Open in your browser' : 'Show the file'} aria-label={site ? 'Open in your browser' : 'Show the file'} onClick={() => void tryCall(site ? 'web' : 'openFile', site ? { url: activePath } : { id: s.id, path: activePath })}><ExternalLink size={14} /></button>}<button className="ghost" aria-label="Close panel" onClick={() => { S.snapPreview = null; S.panel = null; bump(); }}><X size={15} /></button></header>
     {snap && <div className="snap-banner"><span><b>Time Machine:</b> viewing {snap.label}. Your live files are untouched.</span><button className="chip" onClick={() => { S.snapPreview = null; bump(); }}>Back to live files</button></div>}
     {!activePath ? <p className="empty">Pages, pictures and games from this project show up here. Type a file name, or the address of a site running on this computer.</p> : text ? <div className="viewer"><Markdown text={md ?? ''} /></div> : <iframe key={src + n} src={src} title="Preview" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock allow-modals" allow="fullscreen; gamepad; autoplay" />}</aside>;
