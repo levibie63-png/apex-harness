@@ -159,7 +159,7 @@ export class Harness {
     s.messages.push(user); this.emit({ type: 'message', sessionId: id, message: user }); s.flowAt = undefined; await this.work(s, stop => flow ? this.follow(s, flow, slash![2] ?? '', stop, 0, o.cap) : this.exchange(s, stop, { once: o.brain, mode: o.cap }).then(m => this.prove(s, m, stop)));
   }
   private attach(id: string, f: { name: string; data: string }): Extract<Part, { type: 'file' }> {
-    const name = basename(f.name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(-100) || 'file', b = Buffer.from(f.data, 'base64'); if (b.length > 25_000_000) throw new Error(`${name} is larger than 25 MB.`); if (isSecretFile(name)) throw new Error(`${name} may hold passwords or keys, so it was not attached.`);
+    const name = basename(f.name.replace(/\\/g, '/')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(-100) || 'file', b = Buffer.from(f.data, 'base64'); if (b.length > 25_000_000) throw new Error(`${name} is larger than 25 MB.`); if (isSecretFile(name)) throw new Error(`${name} may hold passwords or keys, so it was not attached.`);
     const path = join(this.home, 'images', id, 'files', `${Date.now()}-${name}`); mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, b);
     return { type: 'file', name, path, size: b.length, text: b.length <= 400_000 && !b.subarray(0, 8000).includes(0) ? b.toString('utf8').slice(0, 80_000) : undefined };
   }
