@@ -1,0 +1,13 @@
+// A thread as a file someone else can read.
+import { marked } from 'marked';
+import type { Message, Session } from './types.ts';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const who = (m: Message, name: (id: string) => string) => m.role === 'user' ? m.step ? m.step.label : 'You' : m.brain ? `${name(m.brain.provider)}, ${m.brain.model}` : 'Model';
+export function toMarkdown(s: Session, name: (id: string) => string): string {
+  return `# ${s.title}\n\n${new Date(s.createdAt).toLocaleString()}\n\n${s.messages.map(m => `## ${who(m, name)}\n\n${m.parts.map(p => p.type === 'text' ? p.text : p.type === 'tool' ? `> ${p.status === 'done' ? 'Did' : 'Tried'}: ${p.title.replace(/\s+/g, ' ').slice(0, 200)}` : p.type === 'image' ? '*(picture)*' : p.type === 'file' ? `*(file: ${p.name})*` : '').filter(Boolean).join('\n\n')}${m.error ? `\n\n> ${m.error.message}` : ''}`).join('\n\n')}\n`;
+}
+export function toHtml(s: Session, name: (id: string) => string): string {
+  const md = (t: string) => marked.parse(esc(t).replace(/&quot;/g, '"').replace(/&gt;/g, '>'), { async: false, gfm: true, breaks: true }).replace(/(href|src)="(?!https?:|#)[^"]*"/gi, '');
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${esc(s.title)}</title><style>:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:0 auto;padding:40px 20px 80px}h1{line-height:1.2}article{margin:28px 0}.who{font-weight:600;opacity:.65;font-size:.88em}.you{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:12px;padding:12px 18px}.did{opacity:.6;font-size:.9em;margin:.3em 0}pre{overflow:auto;padding:12px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:8px}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid color-mix(in srgb,currentColor 25%,transparent);padding:5px 10px}</style><h1>${esc(s.title)}</h1><p class="who">${esc(new Date(s.createdAt).toLocaleString())}</p>${s.messages.map(m => `<article class="${m.role === 'user' ? 'you' : ''}"><div class="who">${esc(who(m, name))}</div>${m.parts.map(p => p.type === 'text' ? md(p.text) : p.type === 'tool' ? `<p class="did">${p.status === 'done' ? 'Did' : 'Tried'}: ${esc(p.title.slice(0, 200))}</p>` : p.type === 'file' ? `<p class="did">File: ${esc(p.name)}</p>` : p.type === 'image' ? '<p class="did">Picture</p>' : '').join('')}</article>`).join('')}</html>`;
+}

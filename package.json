@@ -1,0 +1,100 @@
+{
+  "name": "apex-harness",
+  "productName": "APEX Harness",
+  "version": "1.1.0",
+  "description": "A customizable, model-agnostic desktop workspace and agentic AI coding harness",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "main": "dist/main/main.mjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=8 tests/*.test.ts",
+    "smoke": "node scripts/smoke.ts",
+    "lint:secrets": "node scripts/check-secrets.mjs",
+    "check": "npm run typecheck && npm test && npm run build && npm run smoke && npm run lint:secrets",
+    "start": "npm run build && electron .",
+    "package": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.2",
+    "highlight.js": "^11.13.0",
+    "lucide-react": "^1.95.0",
+    "marked": "^18.4.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  },
+  "author": "Apex Harness Contributors",
+  "homepage": "https://github.com/levibie63-png/apex-harness#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/levibie63-png/apex-harness.git"
+  },
+  "bugs": {
+    "url": "https://github.com/levibie63-png/apex-harness/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "coding-agent",
+    "agentic-ai",
+    "llm",
+    "mcp",
+    "acp",
+    "electron",
+    "developer-tools"
+  ],
+  "build": {
+    "appId": "app.apex.harness",
+    "productName": "APEX Harness",
+    "files": [
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "APEX-Harness-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true
+    }
+  }
+}

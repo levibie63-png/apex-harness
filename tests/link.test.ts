@@ -1,0 +1,30 @@
+import { test } from 'node:test'; import assert from 'node:assert/strict'; import { existsSync, readFileSync } from 'node:fs'; import { join } from 'node:path'; import { request } from 'node:http';
+import { McpHub } from '../src/core/tools/mcp.ts'; import { ToolBox } from '../src/core/tools/toolbox.ts'; import { MemoryStore } from '../src/core/memory.ts'; import { makeHarness, serve, sse, tmp } from './helpers.ts';
+const text = (t: string) => [{ choices: [{ delta: { content: t } }] }];
+async function rig(t: any, f: (b: any, n: number) => unknown[] | Promise<unknown[]>) {
+  let n = 0; const url = await serve(t, async (b, _q, r) => { sse(r, await f(b, ++n)); }), home = tmp(t), cwd = tmp(t, 'My Game-'), x = makeHarness(t, home), p = x.h.saveProvider({ name: 'M', baseUrl: url, noKey: true }); x.h.trust(cwd); x.h.custom.saveProject({ cwd, name: 'My Game' }); x.h.custom.save({ defaultBrain: { provider: p, model: 'm' } }); await x.h.openLink();
+  const door = JSON.parse(readFileSync(join(home, 'link.json'), 'utf8')), go = async (m: string, path: string, body?: any, head: any = {}) => { const r = await fetch(door.url + path, { method: m, headers: { authorization: `Bearer ${door.token}`, ...head }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() as any }; }; return { ...x, go, door, cwd, home };
+}
+const until = async (f: () => boolean | Promise<boolean>) => { for (let i = 0; i < 100; i++) { if (await f()) return; await new Promise(k => setTimeout(k, 30)); } throw new Error('never happened'); };
+
+test('a companion starts work, follows it and reads the answer', async t => {
+  const { go, h, cwd } = await rig(t, () => text('Built it.')); const st = (await go('GET', '/v1/state')).body; assert.ok(st.projects.includes('My Game')); assert.ok(st.flows.some((f: any) => f.id === 'deep-research'));
+  const { body } = await go('POST', '/v1/run', { text: 'make it', project: 'my game', agent: 'Writer', mode: 'auto', origin: 'companion-app' }); await until(async () => !(await go('GET', `/v1/sessions/${body.id}`)).body.running); const s = (await go('GET', `/v1/sessions/${body.id}`)).body; assert.equal(s.messages.at(-1).text, 'Built it.'); assert.equal(h.get(body.id).cwd, cwd); assert.equal(h.get(body.id).mode, 'ask', 'never more than the user allows for companions'); assert.equal(h.get(body.id).origin, 'companion-app'); assert.equal(h.get(body.id).agentId, 'writer');
+  const news = (await go('GET', '/v1/state?since=0')).body.news; assert.equal(news[0].kind, 'finished'); assert.equal((await go('GET', `/v1/state?since=${news[0].n}`)).body.news.length, 0); assert.equal((await go('POST', '/v1/run', { text: 'x', project: 'nowhere' })).status, 404); assert.equal((await go('GET', '/v1/sessions/nope')).status, 400);
+});
+test('the door stays shut to web pages, wrong tokens and when switched off', async t => {
+  const { go, door, h, home } = await rig(t, () => text('x')); assert.equal((await fetch(`${door.url}/v1/state`)).status, 401); assert.equal((await fetch(`${door.url}/v1/state`, { headers: { authorization: 'Bearer nope' } })).status, 401); assert.equal((await go('GET', '/v1/state', undefined, { origin: 'https://evil.test' })).status, 403);
+  const status = await new Promise(k => { const u = new URL(door.url); request({ host: u.hostname, port: u.port, path: '/v1/state', headers: { host: 'evil.test', authorization: `Bearer ${door.token}` } }, r => k(r.statusCode)).end(); }); assert.equal(status, 403, 'a rebound name is refused');
+  assert.equal((await fetch(`${door.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${door.token}` }, body: '{}' })).status, 401, 'the companion token opens no tools'); h.custom.save({ linkOn: false }); await h.openLink(); assert.ok(!existsSync(join(home, 'link.json'))); assert.equal((await go('GET', '/v1/state')).status, 403);
+});
+test('answers from outside count only when the user allowed that', async t => {
+  const { go, h, onAsk } = await rig(t, (_b, n) => n === 1 ? [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c', function: { name: 'write_file', arguments: '{"path":"a.txt","content":"1"}' } }] } }] }] : text('ok')); onAsk(() => { throw new Error('unused'); }); (h as any).emit = () => {};
+  const { body } = await go('POST', '/v1/run', { text: 'x', project: 'My Game' }); await until(() => h.pending().length === 1); const ask = (await go('GET', '/v1/state')).body.asks[0]; assert.match(ask.what, /a\.txt/); assert.equal((await go('POST', '/v1/answer', { id: ask.id, allow: true })).status, 403); assert.equal(h.pending().length, 1);
+  h.custom.save({ linkAnswer: true }); assert.equal((await go('POST', '/v1/answer', { id: ask.id, allow: true })).status, 200); await until(() => !h.meta(h.get(body.id)).running); assert.ok(existsSync(join(h.get(body.id).cwd, 'a.txt')));
+});
+test('a plan\'s program gets APEX tools for one turn, and each is judged when it runs', async t => {
+  const { h, cwd } = await rig(t, () => text('x')), asked: any[] = [], hub = new McpHub(); t.after(() => hub.close()); const memory = new MemoryStore(join(tmp(t), 'm.json')); h.custom.saveTool({ name: 'greet', description: 'g', enabled: true, kind: 'other', command: [process.execPath, '-p', '"hi "+process.argv[1]', '{who}'], parameters: { type: 'object', properties: { who: { type: 'string' } }, required: ['who'] } });
+  const box = new ToolBox({ custom: h.custom.tools(), mcp: [], mcpTools: [], hub, memory, off: [], basics: false }), r: any = { cwd, signal: new AbortController().signal, approve: async (a: any) => { asked.push(a); return { allow: a.tool !== 'remember' }; }, emit() {} }, l = await h.link.lend(box, r);
+  const tools = await hub.tools([l.server]); assert.deepEqual(tools.map(x => x.name).sort(), ['greet', 'recall', 'remember']); assert.match((await hub.call(l.server, 'greet', { who: 'Ana' })).text, /hi Ana/); const no = await hub.call(l.server, 'remember', { fact: 'x y' }); assert.ok(no.error); assert.deepEqual(asked.map(a => a.tool), ['greet', 'remember']); assert.equal(memory.list().length, 0);
+  l.end(); await assert.rejects(hub.call(l.server, 'greet', { who: 'x' }), /401/);
+});

@@ -1,0 +1,28 @@
+{
+  "id": "security-audit",
+  "name": "Security Audit",
+  "description": "Inspect attack surfaces, draft fixes, pause for confirmation, then verify with a second brain",
+  "steps": [
+    {
+      "name": "Threat Surface Review",
+      "agent": "reviewer",
+      "mode": "plan",
+      "prompt": "Audit this area for security vulnerabilities, unsafe input handling, and missing boundary checks: $INPUT\n\nList concrete findings with exact file paths, reproduction scenarios, and severity."
+    },
+    {
+      "name": "Apply Fixes",
+      "agent": "builder",
+      "pause": true,
+      "prompt": "Implement minimal, well-tested fixes for the verified findings above. Add regression tests for each security boundary fixed and run the project's test suite."
+    },
+    {
+      "name": "Independent Verification",
+      "agent": "reviewer",
+      "other": true,
+      "gate": true,
+      "rounds": 2,
+      "prompt": "Independently verify that each finding for $INPUT is resolved without introducing regressions or weakening existing checks.",
+      "fix": "Address the remaining security or test gaps identified in the verification step and re-run the test suite."
+    }
+  ]
+}

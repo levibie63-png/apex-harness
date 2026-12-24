@@ -1,0 +1,46 @@
+name: Model Provider or ACP Agent Request
+description: Request a new built-in API service, local model server, or ACP agent entry
+labels: ["model-integration", "enhancement"]
+body:
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider or Agent Name
+      placeholder: "e.g. Example AI"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Connection type
+      options:
+        - API service (OpenAI Chat Completions compatible)
+        - API service (OpenAI Responses compatible)
+        - API service (Anthropic Messages compatible)
+        - API service (Ollama compatible)
+        - Local model server
+        - ACP coding agent CLI
+    validations:
+      required: true
+
+  - type: input
+    id: endpoint
+    attributes:
+      label: Base URL or CLI command
+      placeholder: "e.g. https://api.example.com/v1 or myagent --acp"
+    validations:
+      required: true
+
+  - type: input
+    id: env_var
+    attributes:
+      label: Standard API key environment variable (if applicable)
+      placeholder: "e.g. EXAMPLE_API_KEY"
+
+  - type: input
+    id: docs_url
+    attributes:
+      label: Official API / CLI documentation URL
+    validations:
+      required: true

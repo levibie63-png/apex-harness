@@ -1,0 +1,9 @@
+// Real end-to-end check against one brain: node scripts/live.ts <provider> <model>
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { Harness } from '../src/core/harness.ts';
+const [provider, model, ...rest] = process.argv.slice(2), home = mkdtempSync(join(tmpdir(), 'apex-live-')), cwd = mkdtempSync(join(tmpdir(), 'apex-proj-')), t0 = Date.now(); let asks = 0;
+const h = new Harness({ home, vault: { has: () => false, get: () => undefined, set() {}, clear() {} }, emit: e => { if (e.type === 'ask') { asks++; console.log('  asks:', e.ask.kind, e.ask.title.slice(0, 90), '|', e.ask.reason); setImmediate(() => h.answer(e.ask.id, { allow: true })); } } });
+setTimeout(() => { console.log('gave up after 75s'); process.exit(1); }, 75_000).unref(); h.trust(cwd);
+console.log(provider, JSON.stringify(await h.probe(provider)).slice(0, 400));
+const s = h.create({ cwd, brain: { provider, model }, mode: 'ask' });
+for (const text of ['Create a file named note.txt that contains exactly: summit. Then reply with one short sentence.', 'What single word did you put in the file? Answer with just the word.']) { await h.send(s.id, { text }); const m = h.get(s.id).messages.at(-1)!; console.log(`  [${((Date.now() - t0) / 1000).toFixed(1)}s]`, m.error ? `ERROR ${m.error.code}: ${m.error.message.slice(0, 200)} ${m.error.resetsAt ? new Date(m.error.resetsAt).toString().slice(0, 21) : ''}` : m.parts.map(p => p.type === 'text' ? `“${p.text.trim().slice(0, 160)}”` : p.type === 'tool' ? `<${p.name} ${p.status}${p.diffs ? ` +${p.diffs[0]?.added}` : ''}>` : p.type).join(' '), JSON.stringify(m.usage)); }
+let file = '(none)'; try { file = readFileSync(join(cwd, 'note.txt'), 'utf8'); } catch {} console.log('  file:', JSON.stringify(file), 'approvals:', asks); await h.close(); for (const d of [home, cwd]) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); process.exit(0);
