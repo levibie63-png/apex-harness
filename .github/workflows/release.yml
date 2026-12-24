@@ -38,7 +38,7 @@ jobs:
       - name: Generate SHA-256 checksums
         shell: pwsh
         run: |
-          $files = Get-ChildItem -Path release -File -Include *.exe,*.blockmap
+          $files = Get-ChildItem -Path release -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') }
           $lines = foreach ($f in $files) {
             $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $($f.Name)"
@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $files = @(Get-ChildItem -Path release -File -Include *.exe,*.blockmap,SHA256SUMS.txt | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path release -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object { $_.FullName })
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
