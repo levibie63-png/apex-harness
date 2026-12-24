@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'; import { ArrowUp, FileText, Folder, Mic, Paperclip, Square, X } from 'lucide-react';
-import { folder, go, isTrusted, keyOf, projectOf, S, sayKey, toast, tryCall, useStore } from './store.ts'; import { AgentPicker, BrainPicker, ModePicker, pickFolder } from './bits.tsx';
+import { useEffect, useRef, useState } from 'react'; import { ArrowUp, AudioLines, FileText, Folder, Mic, Paperclip, Square, X } from 'lucide-react';
+import { folder, go, hush as hushSpeech, isTrusted, keyOf, projectOf, S, save, sayKey, toast, tryCall, useStore } from './store.ts'; import { AgentPicker, BrainPicker, ModePicker, pickFolder } from './bits.tsx';
 import type { Brain, Mode, Session, SessionMeta } from '../core/types.ts';
 type Pick = { key: string; label: string; note: string; put: string };
 interface Extra { name: string; data: string; size: number }
@@ -15,8 +15,29 @@ export function Composer({ session, cwd: startCwd }: { session?: Session; cwd?: 
   useEffect(() => { if (want === null) { setFound([]); return; } const t = setTimeout(() => void tryCall<string[]>('findFiles', { cwd: v.cwd, q: want }).then(l => setFound(l ?? [])), 120); return () => clearTimeout(t); }, [want, v.cwd]);
   const menu: Pick[] = hush ? [] : /^\/[\w-]*$/.test(text) ? [...b.flows.map(f => ({ key: f.id, label: `/${f.id}`, note: `${f.description} (${f.steps.length} steps)`, put: `/${f.id} ` })), ...b.commands.map(c => ({ key: c.name, label: `/${c.name}`, note: c.description, put: `/${c.name} ` }))].filter(x => x.key.startsWith(text.slice(1))) : want !== null ? found.map(f => ({ key: f, label: f.split('/').at(-1)!, note: f, put: `${text.slice(0, text.length - want.length - 1)}@${/[^\w./-]/.test(f) ? `"${f}"` : f} ` })) : [];
   const attach = (fs: Iterable<File>) => { for (const f of fs) { const pic = /^image\/(png|jpeg|webp|gif)$/.test(f.type); if (f.size > (pic ? 8e6 : 25e6)) { toast(`${f.name} is too large. Pictures can be up to 8 MB, other files 25 MB.`, 'bad'); continue; } const r = new FileReader(); r.onload = () => { const url = String(r.result), data = url.slice(url.indexOf(',') + 1); if (pic) setImgs(i => [...i, { url, mime: f.type, data }].slice(0, 8)); else setFiles(l => [...l, { name: f.name, data, size: f.size }].slice(0, 10)); }; r.readAsDataURL(f); } };
+  const [listening, setListening] = useState(false), recog = useRef<any>(null);
+  const toggleListen = () => {
+    if (listening) { recog.current?.stop(); setListening(false); return; }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) { area.current?.focus(); void tryCall('dictate'); return; }
+    try {
+      const r = new SR();
+      r.continuous = false; r.interimResults = true; r.lang = navigator.language || 'en-US';
+      const base = text;
+      r.onresult = (ev: any) => { const spoken = [...ev.results].map((x: any) => x[0]?.transcript ?? '').join(' ').trim(); write(base ? `${base} ${spoken}` : spoken); };
+      r.onerror = () => { setListening(false); area.current?.focus(); void tryCall('dictate'); };
+      r.onend = () => setListening(false);
+      recog.current = r; setListening(true); r.start();
+    } catch { setListening(false); area.current?.focus(); void tryCall('dictate'); }
+  };
+  const toggleVoiceMode = () => {
+    const next = !set.voiceMode;
+    if (!next) hushSpeech();
+    void save({ voiceMode: next });
+    toast(next ? 'Voice Conversation Mode on: replies read aloud automatically.' : 'Voice Conversation Mode off.');
+  };
   const send = async () => {
-    if (!text.trim() && !imgs.length && !files.length) return; if (!v.brain.model) return toast('Choose a model first.', 'bad'); const say = { text, images: imgs.map(({ data, mime }) => ({ data, mime })), files: files.map(({ name, data }) => ({ name, data })), queue: !!running }; let id = session?.id;
+    if (!text.trim() && !imgs.length && !files.length) return; if (v.brain.provider !== 'auto' && !v.brain.model) return toast('Choose a model first.', 'bad'); const say = { text, images: imgs.map(({ data, mime }) => ({ data, mime })), files: files.map(({ name, data }) => ({ name, data })), queue: !!running }; let id = session?.id;
     if (!id) { const s = await tryCall<SessionMeta>('session.create', neu); if (!s) return; id = s.id; }
     S.drafts.delete(key); setText(''); setImgs([]); setFiles([]); if (!session) go({ name: 'session', id }); void tryCall('session.send', { id, ...say });
   };
@@ -29,6 +50,6 @@ export function Composer({ session, cwd: startCwd }: { session?: Session; cwd?: 
     <textarea ref={area} rows={1} value={text} placeholder={running ? 'Type the next message. It waits its turn.' : session ? 'Reply. Type / for flows and commands, @ for files' : 'Describe what you want done. Type / for flows and commands, @ for files'} aria-label="Message" onChange={e => write(e.target.value)} onPaste={e => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); attach(f); } }}
       onKeyDown={e => { if (menu.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setPick((pick + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length); } else if (menu.length && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); write(menu[pick % menu.length].put); } else if (e.key === 'Escape') setHush(true); else if (sends(e) && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
     <div className="tools">{!session && <button className="chip" title={v.cwd} onClick={() => void pickFolder().then(c => c && setNeu({ ...neu, ...start(c) }))}><Folder size={13} />{folder(v.cwd)}</button>}<BrainPicker value={v.brain} onChange={brain => change({ brain })} /><AgentPicker value={v.agentId} onChange={agentId => { const a = S.boot!.agents.find(x => x.id === agentId); change(session ? { agentId } : { agentId, ...(a?.brain && { brain: a.brain }), ...(a?.mode && { mode: a.mode }) }); }} /><ModePicker value={v.mode} onChange={mode => change({ mode })} />
-      <span className="grow" /><input ref={file} type="file" multiple hidden onChange={e => { attach(e.target.files ?? []); e.target.value = ''; }} /><button className="ghost" title={`Speak instead of typing (${sayKey(keyOf('dictate'))})`} aria-label="Speak instead of typing" onClick={() => { area.current?.focus(); void tryCall('dictate'); }}><Mic size={16} /></button><button className="ghost" title="Attach files or pictures" aria-label="Attach files or pictures" onClick={() => file.current?.click()}><Paperclip size={16} /></button>
+      <span className="grow" /><input ref={file} type="file" multiple hidden onChange={e => { attach(e.target.files ?? []); e.target.value = ''; }} /><button className={`ghost ${set.voiceMode ? 'on' : ''}`} title="Voice Conversation Mode (reads finished replies aloud)" aria-label="Voice Conversation Mode" onClick={toggleVoiceMode}><AudioLines size={16} /></button><button className={`ghost ${listening ? 'on pulse-mic' : ''}`} title={`Speak instead of typing (${sayKey(keyOf('dictate'))})`} aria-label="Speak instead of typing" onClick={toggleListen}><Mic size={16} /></button><button className="ghost" title="Attach files or pictures" aria-label="Attach files or pictures" onClick={() => file.current?.click()}><Paperclip size={16} /></button>
       {running && <button className="send stop" title="Stop" aria-label="Stop" onClick={() => void tryCall('session.stop', { id: session!.id })}><Square size={13} fill="currentColor" /></button>}{(!running || text.trim()) && <button className="send" title={running ? 'Send when it is done' : 'Send'} aria-label={running ? 'Send when it is done' : 'Send'} disabled={!text.trim() && !imgs.length && !files.length} onClick={() => void send()}><ArrowUp size={17} /></button>}</div></div>;
 }

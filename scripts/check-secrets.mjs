@@ -23,6 +23,7 @@ const RULES = [
 // Synthetic test literals intentionally verifying secret rejection in unit tests.
 const ALLOW = [
   { file: 'tests/custom.test.ts', re: /sk-abcdefghijklmnopqrst/ },
+  { file: 'tests/v12.test.ts', re: /sk-1234567890abcdef1234|ghp_1234567890abcdefghij/ },
   { file: 'tests/policy.test.ts', re: /C:\\Users\\me\\/ },
   { file: 'scripts/check-secrets.mjs', re: /./ },
 ];

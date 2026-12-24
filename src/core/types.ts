@@ -6,6 +6,30 @@ export type Effort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** Which model answers, and through which service. */
 export interface Brain { provider: string; model: string; effort?: Effort }
+export type RouterPolicy = 'quality' | 'balanced' | 'frugal';
+export type TaskTier = 'simple' | 'coding' | 'complex' | 'creative' | 'vision';
+export interface RouteDecision {
+  brain: Brain; tier: TaskTier; policy: RouterPolicy; reason: string;
+  /** True when Auto-Pilot offloaded a turn to a local/free/fast brain to save premium quota. */
+  savedQuota?: boolean;
+}
+export interface Verification {
+  status: 'checking' | 'pass' | 'warn' | 'fail';
+  brain: Brain; summary: string; issues: string[]; checkedAt: number;
+}
+export interface ArenaSlot {
+  slotId: string; sessionId: string; brain: Brain; sandboxCwd: string;
+  status: 'running' | 'done' | 'error' | 'stopped';
+  filesChanged: number; added: number; removed: number; ms?: number;
+  check?: { command: string; passed: boolean; output: string };
+  error?: string;
+}
+export interface Arena {
+  id: string; title: string; prompt: string; sourceCwd: string; agentId: string; mode: Mode;
+  check?: string; createdAt: number; updatedAt: number;
+  baselineSnapId?: string; winnerSessionId?: string; adoptedAt?: number;
+  slots: ArenaSlot[];
+}
 
 export type Wire = 'chat' | 'responses' | 'anthropic' | 'ollama';
 export interface Provider {
@@ -45,7 +69,11 @@ export interface Message {
   /** Written by a flow or an automatic check rather than typed by the user. */
   step?: { label: string; n?: number; of?: number };
   /** The project before and after this reply, when files changed. */
-  snap?: { before: string; after: string; files: number; undone?: boolean };
+  snap?: { before: string; after: string; files: number; undone?: boolean; summary?: string; list?: { path: string; how: 'added' | 'changed' | 'deleted' }[] };
+  /** Auto-Pilot routing decision metadata when provider was 'auto'. */
+  routed?: RouteDecision;
+  /** Cross-model Rival Verification result ("Trust, But Verify"). */
+  verification?: Verification;
 }
 export type ErrorCode = 'limit' | 'auth' | 'credit' | 'missing' | 'model' | 'guard' | 'network' | 'stopped' | 'other';
 export interface TurnError { code: ErrorCode; message: string; resetsAt?: number }
@@ -55,7 +83,9 @@ export interface Session {
   messages: Message[]; createdAt: number; updatedAt: number;
   /** Each engine keeps its own thread. `seen` is how many messages it already knows about. */
   native: Record<string, { id: string; seen: number }>;
-  compareId?: string; pinned?: boolean; archived?: boolean;
+  compareId?: string; arenaId?: string; pinned?: boolean; archived?: boolean;
+  /** Override global Rival Verification toggle for this session. */
+  verify?: boolean;
   /** The automation that started it, or the app that asked for it. */
   automationId?: string; origin?: string; branchOf?: string;
   /** Things that happened between turns that the next brain should know, such as an undo. */
@@ -136,6 +166,15 @@ export interface Settings {
   searchWith: string; searchAddress: string; sharedSkills: boolean; skillsOff: string[]; profiles: Profile[]; profileId: string;
   /** The local link that companion apps on this computer can use. */
   linkOn: boolean; linkAnswer: boolean; linkMode: Mode; skydive: 'off' | 'ask' | 'on';
+  /** 1.2 features: Builder View, Auto-Pilot Router, Rival Verification, Voice & Diagnostic logging. */
+  viewMode: 'builder' | 'developer';
+  routerPolicy: RouterPolicy;
+  routerQuotaGuard: number;
+  rivalVerify: boolean;
+  rivalBrain?: Brain;
+  voiceMode: boolean;
+  debugLog: boolean;
+  packsInstalled: string[];
 }
 export interface Memory { id: string; text: string; project?: string; at: number }
 

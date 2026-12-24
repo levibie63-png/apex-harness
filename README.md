@@ -24,7 +24,7 @@
 
 Instead of locking your workflow to a single model vendor or CLI, Apex Harness wraps **subscription CLIs**, **Agent Client Protocol (ACP) agents**, **direct API services**, and **local model servers** behind one unified desktop interface, one deterministic approval policy, and one portable session format. A single conversation can switch between models mid-thread, compare multiple models side by side, delegate parallel read-only helper tasks, run multi-step review-gated workflows, and roll back file changes per reply.
 
-> **Current Status:** Active development (`v1.1.0`, desktop-first with primary testing and installer packaging on **Windows x64**; headless core engine and test suite are cross-platform on Windows, Linux, and macOS).
+> **Current Status:** Active development (`v1.2.0`) — desktop workspace with **Windows x64**, **macOS**, and **Linux** packaging configured, and a cross-platform headless core engine verified by **80 automated tests** in CI on Windows and Linux.
 
 ---
 
@@ -62,7 +62,21 @@ Apex Harness aims to provide a transparent, locally owned, extensible engineerin
 
 ## Implemented Features
 
-All capabilities below are implemented in the codebase and covered by the automated test suite (`67+` tests in `tests/`):
+All capabilities below are implemented in the codebase and verified by the automated test suite (**80 tests** in `tests/`):
+
+### Signature Cross-Model Capabilities (New in 1.2)
+- **Live Bake-Off ("Arena")**: Give 2 to 4 different AIs the exact same build or bug-fix prompt. Apex Harness clones your trusted project into isolated sandboxes (excluding secrets and `node_modules`), runs all competitors in parallel, automatically scores each build against your check/test command, renders **side-by-side live interactive previews** (`apex-preview://<session-id>`), and lets you click **Keep This Winner** (with an automatic Undo safety backup) or **Combine Best Parts**.
+- **Rival Verification ("Trust, But Verify")**: Toggle automatic or on-demand independent auditing where a second AI from a *different* provider silently inspects real edited files in read-only `plan` mode for unfinished placeholders, broken claims, bugs, or security defects—displaying a clear **Verified / Issues Flagged** badge with a one-click **Send back to fix** button.
+- **Auto-Pilot Brain (Smart Router & Quota Stretcher)**: Select **Auto-Pilot** in the Brain Picker (`Quality`, `Balanced`, or `Save Limits / Free First`). A fast deterministic classifier routes quick tasks to fast/free/local models and hard work to your strongest models, shifts routine turns off plans exceeding your configurable quota threshold (default `80%`), explains every choice in plain English, and tracks quota-saving turns in the **Usage & Savings Dashboard**.
+- **Visual Time Machine & Plain-English Builder View**:
+  - **Time Machine Bar**: Click any file-changing milestone along the top of a thread to see a plain-English summary, undo/redo, branch, or click **Preview This Moment** to interact with your project *as it existed at that historical checkpoint* (`apex-preview://snap.<session>.<snap>/`) without touching your live files on disk.
+  - **Builder View vs. Developer View**: One-click switch between jargon-free plain-English activity summaries (*"Created game.html"*, *"Ran project tests — Passed"*) and full technical diffs/commands.
+- **1-Click Project Blueprints, Starter Packs, Voice Mode & Safe Publish Helper**:
+  - **6 Project Blueprints** (`Interactive Web App`, `Browser Game`, `Landing & Portfolio Site`, `Node.js Tool`, `Python Utility`, `Deep Research Workspace`) that scaffold clean starter files, live preview, instructions, and auto-checks.
+  - **4 Curated Starter Packs** (`Web Designer`, `Game Maker`, `Bug Hunter`, `Security Auditor`) installing local `SKILL.md` guides, Flows, and Agents in one click.
+  - **Voice Conversation Mode**: Combines speech dictation with automatic spoken read-aloud of finished replies.
+  - **Guided Share / Publish Helper**: Pre-flight secret/readiness scan, deployment recipes (Netlify Drop, GitHub Pages, Vercel), and one-click **Clean Share Copy** export (strips secrets and `node_modules`).
+  - **Opt-In Redacted Diagnostic Logging**: Structured JSONL logs (`APEX_DEBUG=1` or Settings → Safety) with automatic secret/token redaction.
 
 ### Multi-Model Orchestration
 - **Mid-Thread Brain Switching & Rope Provenance**: Move a single conversation across different providers/models. A color-coded vertical "rope" along the thread indicates which provider wrote each turn, and engines receive an automatic handoff transcript of turns they have not seen.
@@ -99,7 +113,7 @@ The following capabilities exist in the codebase with known platform or ecosyste
 
 - **Local Link Companion API (`src/core/link.ts`)**: A loopback-only (`127.0.0.1`) bearer-token HTTP API (`/v1/health`, `/v1/state`, `/v1/run`, `/v1/sessions/:id`, `/v1/sessions/:id/stop`, `/v1/automation`, `/v1/answer`) allowing local companion apps or scripts to launch sessions, monitor progress, and optionally submit approval responses (off by default). See [docs/local-link-api.md](docs/local-link-api.md).
 - **ApexSkydive Desktop Control (`src/core/skydive.ts`)**: Optional integration with the local Windows desktop-automation companion *ApexSkydive 1.5* (discovered via `FREEFALL_HOME` or `~/.freefall`). If ApexSkydive is not installed/running, this integration remains inactive and can be switched to **Off** in **Settings → Connections**.
-- **Linux & macOS Desktop UI**: The headless orchestration engine (`src/core/`) and full automated test suite run on Windows, Linux, and macOS. However, the Electron desktop shell has currently been packaged and manually exercised primarily on **Windows x64**; Windows-specific conveniences (dictation hotkey injection, external PowerShell launch, NSIS installer packaging, `startWithWindows`) are Windows-only.
+- **Cross-Platform Desktop Builds**: Windows x64 (`nsis`), macOS (`dmg`/`zip`, arm64 & x64), and Linux (`AppImage`/`deb`, x64) targets are configured in `package.json` (`npm run package`, `npm run package:mac`, `npm run package:linux`), with cross-platform terminal launching (`src/main/main.ts`). Windows dictation hotkey injection and optional ApexSkydive integration remain Windows-only.
 
 ---
 
@@ -149,13 +163,15 @@ If Electron's binary was skipped by your npm configuration, install it once:
 npx install-electron
 ```
 
-### Build a Windows Installer (NSIS x64)
+### Build Desktop Installers
 
 ```bash
-npm run package
+npm run package        # Windows x64 NSIS installer (release/APEX-Harness-Setup-1.2.0.exe)
+npm run package:mac    # macOS arm64/x64 DMG + ZIP (run on macOS)
+npm run package:linux  # Linux x64 AppImage + deb (run on Linux)
 ```
 
-The installer is output to `release/APEX-Harness-Setup-1.1.0.exe`. Note that locally built installers are **unsigned**, so Windows SmartScreen will display a warning unless signed with a code-signing certificate.
+Note that locally built installers are **unsigned**, so Windows SmartScreen or macOS Gatekeeper may display a warning unless signed with a code-signing certificate.
 
 ### Verify Build & Tests
 

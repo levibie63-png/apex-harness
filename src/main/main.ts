@@ -51,9 +51,29 @@ const dictate = () => { if (process.platform !== 'win32') return; const ps = fin
 const web = (u: string) => { try { const x = new URL(u); if (x.protocol === 'https:' || x.protocol === 'http:') void shell.openExternal(x.href); } catch { /* ignore */ } };
 /** A new console window. `line` is only ever one of the fixed commands below, never text from a model or a page. */
 function terminal(cwd: string, line?: string, env = cleanEnv(SECRET_ENV)) {
-  if (process.platform !== 'win32') throw new Error(line ? `Open a terminal and run: ${line}` : 'Opening an external terminal window is currently supported on Windows.');
-  const run = line ? ` -NoExit -Command "${line}"` : '';
-  spawn('cmd.exe', ['/d', '/c', `start "APEX" /D "${cwd}" powershell.exe -NoLogo${run}`], { cwd: homedir(), env, windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+  if (process.platform === 'win32') {
+    const run = line ? ` -NoExit -Command "${line}"` : '';
+    spawn('cmd.exe', ['/d', '/c', `start "APEX" /D "${cwd}" powershell.exe -NoLogo${run}`], { cwd: homedir(), env, windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+    return;
+  }
+  if (process.platform === 'darwin') {
+    if (!line) { spawn('open', ['-a', 'Terminal', cwd], { env, detached: true, stdio: 'ignore' }).unref(); return; }
+    const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    spawn('osascript', ['-e', `tell application "Terminal" to do script "cd \\"${esc(cwd)}\\" && ${esc(line)}"`, '-e', 'tell application "Terminal" to activate'], { env, detached: true, stdio: 'ignore' }).unref();
+    return;
+  }
+  const terms: [string, (c: string, l?: string) => string[]][] = [
+    ['x-terminal-emulator', (c, l) => l ? ['-e', '/bin/sh', '-c', `cd "$1" && ${l}; exec "$SHELL"`, '_', c] : ['--working-directory', c]],
+    ['gnome-terminal', (c, l) => l ? ['--working-directory', c, '--', '/bin/sh', '-c', `${l}; exec "$SHELL"`] : ['--working-directory', c]],
+    ['konsole', (c, l) => l ? ['--workdir', c, '-e', '/bin/sh', '-c', `${l}; exec "$SHELL"`] : ['--workdir', c]],
+    ['xfce4-terminal', (c, l) => l ? ['--working-directory', c, '-e', `/bin/sh -c "${l}; exec $SHELL"`] : ['--working-directory', c]],
+    ['xterm', (c, l) => l ? ['-e', '/bin/sh', '-c', `cd "$1" && ${l}; exec "$SHELL"`, '_', c] : ['-e', '/bin/sh', '-c', 'cd "$1" && exec "$SHELL"', '_', c]],
+  ];
+  for (const [bin, make] of terms) {
+    const exe = findProgram(bin);
+    if (exe) { spawn(exe[0], [...exe.slice(1), ...make(cwd, line)], { cwd, env, detached: true, stdio: 'ignore' }).unref(); return; }
+  }
+  throw new Error(line ? `Open a terminal and run: ${line}` : 'No supported terminal emulator was found.');
 }
 const SIGN_IN: Record<string, () => void> = {
   'claude-plan': () => terminal(homedir(), 'claude --setting-sources= auth login', claudeEnv()),
@@ -74,7 +94,7 @@ const API: Record<string, (p: any) => unknown> = {
   'session.get': p => h.get(p.id), 'session.create': p => h.create(p), 'session.update': p => h.update(p.id, p.patch), 'session.remove': p => h.remove(p.id),
   'session.send': p => { h.send(p.id, { text: String(p.text ?? ''), images: p.images, files: p.files, brain: p.brain, queue: !!p.queue }).catch(e => emitError(e)); }, 'session.unqueue': p => h.unqueue(p.id, p.index, p.now), 'session.undo': p => h.undo(p.id, p.message, p.force), 'session.changed': p => h.changedBy(p.id, p.message), 'session.branch': p => h.branch(p.id, p.message), 'session.retry': p => { h.retry(p.id, p.brain).catch(e => emitError(e)); }, 'session.stop': p => h.stop(p.id), stopAll: () => h.stopAll(), answer: p => h.answer(p.id, p.decision),
   probe: p => h.probe(p.id), models: p => h.models(p.id, p.fresh), 'key.set': p => h.setKey(p.id, p.key), 'key.clear': p => h.clearKey(p.id), 'provider.save': p => h.saveProvider(p), 'provider.remove': p => h.removeProvider(p.id),
-  'settings.save': p => { const { trusted: _t, providers: _p, ...patch } = p; h.custom.save(patch); if ('hotkeyShow' in patch || 'hotkeyStop' in patch) bindHotkeys(); if ('background' in patch || 'startWithWindows' in patch) setTray(); if ('linkOn' in patch) return h.openLink(); },
+  'settings.save': p => { const { trusted: _t, providers: _p, ...patch } = p; h.custom.save(patch); if ('debugLog' in patch) h.logger.enabled = !!patch.debugLog || /^(1|true|yes)$/i.test(process.env.APEX_DEBUG ?? ''); if ('hotkeyShow' in patch || 'hotkeyStop' in patch) bindHotkeys(); if ('background' in patch || 'startWithWindows' in patch) setTray(); if ('linkOn' in patch) return h.openLink(); },
   trust: p => h.trust(p.cwd), untrust: p => h.custom.save({ trusted: h.settings.trusted.filter(t => t !== p.cwd) }),
   'agent.save': p => h.custom.saveAgent(p), 'command.save': p => h.custom.saveCommand(p), 'tool.save': p => h.custom.saveTool(p), 'theme.save': p => h.custom.saveTheme(p), 'flow.save': p => h.custom.saveFlow(p), 'project.save': p => { const x = h.custom.saveProject(p); emit({ type: 'state' }); return x; }, 'project.remove': p => { h.custom.removeProject(p.cwd); emit({ type: 'state' }); }, 'profile.save': p => h.custom.saveProfile(p.name), 'profile.use': p => h.custom.useProfile(p.id),
   'automation.save': p => h.saveAutomation(p), 'automation.remove': p => h.removeAutomation(p.id), 'automation.run': p => h.runAutomation(p.id), 'automation.say': p => sayWhen(p.when),
@@ -86,6 +106,11 @@ const API: Record<string, (p: any) => unknown> = {
   'custom.remove': p => { if (['agents', 'commands', 'tools', 'themes', 'flows'].includes(p.kind)) h.custom.remove(p.kind, p.id); },
   'mcp.test': p => h.testMcp(p.name), 'memory.list': () => h.memory.list(), 'memory.add': p => h.memory.add(p.text, p.project), 'memory.remove': p => h.memory.remove(p.id),
   compare: p => h.compare(p), changes: p => h.changes(p.id), files: p => h.files(p.id, p.dir), 'file.read': p => h.readFile(p.id, p.path), image: p => h.image(p.id, p.path),
+  'arena.start': p => h.startArena(p), 'arena.list': () => h.arenasList(), 'arena.get': p => h.getArena(p.id), 'arena.details': p => h.arenaDetails(p.id), 'arena.adopt': p => h.adoptArena(p.id, p.sessionId), 'arena.synthesize': p => h.synthesizeArena(p.id, p.brain), 'arena.remove': p => h.removeArena(p.id),
+  'verify.run': p => h.verifyMessage(p.id, p.message, p.brain), 'verify.fix': p => h.fixVerification(p.id, p.message),
+  'blueprint.create': p => h.createFromBlueprint(p), 'pack.install': p => h.installStarterPack(p.id), 'pack.uninstall': p => h.uninstallStarterPack(p.id),
+  'publish.inspect': p => h.inspectPublish(p.cwd), 'publish.export': async p => { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], title: 'Choose where to save the clean share copy' }); if (r.canceled) return null; return { dest: r.filePaths[0], ...h.exportPublishCopy(p.cwd, r.filePaths[0]) }; },
+  'checkpoint.files': p => h.listCheckpointFiles(p.id, p.snapId), 'logs.open': () => { mkdirSync(join(home, 'logs'), { recursive: true }); void shell.openPath(join(home, 'logs')); },
   pickFolder: async () => { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a project folder' }); return r.canceled ? null : r.filePaths[0]; },
   export: async () => { const r = await dialog.showSaveDialog(win!, { defaultPath: 'my-setup.apex.json', filters: [{ name: 'APEX setup', extensions: ['json'] }] }); if (r.canceled) return null; writeFileSync(r.filePath, JSON.stringify(h.custom.export(), null, 2)); return r.filePath; },
   import: async () => { const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'APEX setup', extensions: ['json'] }] }); return r.canceled ? null : h.custom.import(JSON.parse(readFileSync(r.filePaths[0], 'utf8'))); },
@@ -94,10 +119,21 @@ const API: Record<string, (p: any) => unknown> = {
   titleBar: p => { if (/^#[0-9a-f]{6}$/i.test(p.bg) && /^#[0-9a-f]{6}$/i.test(p.fg)) win?.setTitleBarOverlay?.({ color: p.bg, symbolColor: p.fg, height: 44 }); },
 };
 const emitError = (e: Error) => tell({ type: 'error', message: e.message });
-/** A file of a trusted project, for the preview panel. */
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.wasm': 'application/wasm' };
+/** A file of a trusted project (or a historical checkpoint snapshot), for the preview panel. */
 function preview(req: Request): Response | Promise<Response> {
   try {
-    const u = new URL(req.url), cwd = h.get(u.host).cwd; if (!h.trusted(cwd)) return new Response('Trust this folder first.', { status: 403 });
+    const u = new URL(req.url);
+    const snapMatch = /^snap\.([0-9a-f-]+)\.([0-9a-z-]+)$/i.exec(u.host);
+    if (snapMatch) {
+      const [, sid, snapId] = snapMatch;
+      const cwd = h.get(sid).cwd;
+      if (!h.trusted(cwd)) return new Response('Trust this folder first.', { status: 403 });
+      const hit = h.readCheckpointFile(sid, snapId, decodeURIComponent(u.pathname));
+      if (!hit) return new Response('File not found in this snapshot.', { status: 404 });
+      return new Response(new Uint8Array(hit.data), { headers: { 'content-type': MIME[extname(hit.path).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'no-store' } });
+    }
+    const cwd = h.get(u.host).cwd; if (!h.trusted(cwd)) return new Response('Trust this folder first.', { status: 403 });
     const f = realPath(cwd, '.' + normalize(decodeURIComponent(u.pathname))), file = existsSync(f) && statSync(f).isDirectory() ? join(f, 'index.html') : f;
     return inside(realPath(cwd, '.'), file) && !isSecretFile(file) && existsSync(file) ? net.fetch(pathToFileURL(file).href, { headers: req.headers }) : new Response(`${basename(file)} is not here.`, { status: 404 });
   } catch { return new Response('', { status: 404 }); }

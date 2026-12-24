@@ -1,6 +1,6 @@
 // A copy of the project before and after each reply, so any reply's file changes can be taken back, whichever brain made them.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { inside, isSecretFile } from './policy.ts';
@@ -49,6 +49,24 @@ export class Checkpoints {
     return out.sort((x, y) => x.path.localeCompare(y.path));
   }
   changes(session: string, before: string, after: string) { return Checkpoints.diff(this.load(session, before), this.load(session, after)); }
+  /** List relative file paths captured inside a saved checkpoint snapshot. */
+  listSnap(session: string, snapId: string): string[] {
+    return Object.keys(this.load(session, snapId).files).sort();
+  }
+  /** Read a single file directly from a saved checkpoint blob store without touching disk. */
+  readSnapFile(session: string, snapId: string, relPath: string): { path: string; data: Buffer } | null {
+    const snap = this.load(session, snapId);
+    const clean = relPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+    const candidates = clean ? [clean, `${clean}/index.html`] : ['index.html'];
+    for (const key of candidates) {
+      if (key.includes('..') || isSecretFile(key)) continue;
+      const entry = snap.files[key];
+      if (!entry) continue;
+      const blob = this.at(session, 'blobs', entry[0]);
+      if (existsSync(blob)) return { path: key, data: readFileSync(blob) };
+    }
+    return null;
+  }
   /**
    * Put the files that differ between `from` and `to` back to how `to` had them.
    * Files edited since `from` was taken are reported first and only touched with `force`.

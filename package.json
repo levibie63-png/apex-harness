@@ -1,7 +1,7 @@
 {
   "name": "apex-harness",
   "productName": "APEX Harness",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A customizable, model-agnostic desktop workspace and agentic AI coding harness",
   "license": "Apache-2.0",
   "private": true,
@@ -18,7 +18,9 @@
     "lint:secrets": "node scripts/check-secrets.mjs",
     "check": "npm run typecheck && npm test && npm run build && npm run smoke && npm run lint:secrets",
     "start": "npm run build && electron .",
-    "package": "npm run build && electron-builder --win"
+    "package": "npm run build && electron-builder --win",
+    "package:mac": "npm run build && electron-builder --mac",
+    "package:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
     "dompurify": "^3.5.2",
@@ -81,6 +83,24 @@
       ],
       "icon": "assets/icon.png",
       "artifactName": "APEX-Harness-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.png",
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ],
+      "artifactName": "APEX-Harness-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "category": "Development",
+      "icon": "assets/icon.png",
+      "target": [
+        { "target": "AppImage", "arch": ["x64"] },
+        { "target": "deb", "arch": ["x64"] }
+      ],
+      "artifactName": "APEX-Harness-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

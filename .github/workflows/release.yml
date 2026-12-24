@@ -43,16 +43,16 @@ jobs:
             $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $($f.Name)"
           }
-          $lines | Set-Content -Path release/SHA256SUMS.txt -Encoding utf8
+          $lines | Set-Content -Path release/SHA256SUMS-windows.txt -Encoding utf8
 
-      - name: Upload build artifacts
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
           name: windows-x64-installer
           path: |
             release/*.exe
             release/*.blockmap
-            release/SHA256SUMS.txt
+            release/SHA256SUMS-windows.txt
           if-no-files-found: error
 
       - name: Create or update Draft GitHub Release (tags only)
@@ -62,10 +62,110 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $files = @(Get-ChildItem -Path release -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path release -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'SHA256SUMS-windows.txt' } | ForEach-Object { $_.FullName })
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
             gh release create $tag @files --draft --generate-notes --title "Apex Harness $tag"
           }
+
+  build-linux:
+    name: Build Linux Packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify typecheck, tests, build, smoke, and hygiene
+        run: npm run check
+
+      - name: Package Linux AppImage and deb
+        run: npm run package:linux
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release
+          sha256sum *.AppImage *.deb > SHA256SUMS-linux.txt
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64-packages
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/SHA256SUMS-linux.txt
+          if-no-files-found: error
+
+      - name: Attach Linux assets to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/*.AppImage release/*.deb release/SHA256SUMS-linux.txt --clobber
+          fi
+
+  build-macos:
+    name: Build macOS Packages
+    runs-on: macos-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify typecheck, tests, build, smoke, and hygiene
+        run: npm run check
+
+      - name: Package macOS DMG and ZIP
+        run: npm run package:mac
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release
+          shasum -a 256 *.dmg *.zip > SHA256SUMS-macos.txt
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-packages
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/SHA256SUMS-macos.txt
+          if-no-files-found: error
+
+      - name: Attach macOS assets to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/*.dmg release/*.zip release/SHA256SUMS-macos.txt --clobber
+          fi

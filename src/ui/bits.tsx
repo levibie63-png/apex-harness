@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { marked } from 'marked'; import DOMPurify from 'dompurify'; import hljs from 'highlight.js/lib/common';
 import { Check, ChevronDown, Copy } from 'lucide-react';
-import { brainColor, go, modelName, models, provider, status, S, toast, tryCall, when } from './store.ts';
-import type { Brain, FileDiff, Mode, Provider } from '../core/types.ts';
+import { brainColor, go, modelName, models, provider, save, status, S, toast, tryCall, when } from './store.ts';
+import { AUTO_BRAIN, AUTO_PROVIDER_ID } from '../core/router.ts';
+import type { Brain, FileDiff, Mode, Provider, RouterPolicy } from '../core/types.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 marked.use({ gfm: true, breaks: true, renderer: { code: ({ text, lang }) => { const l = lang?.split(/\s/)[0]; const body = l && hljs.getLanguage(l) ? hljs.highlight(text, { language: l }).value : esc(text); return `<div class="code"><div class="code-bar"><span>${esc(l ?? 'text')}</span><button type="button" data-copy>Copy</button></div><pre><code>${body}</code></pre></div>`; } } });
@@ -34,23 +35,28 @@ export function AgentPicker({ value, onChange }: { value: string; onChange: (id:
   return <Pop title="Agent: the instructions it follows" label={cur.name}>{close => <div className="menu">{list.map(a => <button key={a.id} className={a.id === cur.id ? 'on' : ''} onClick={() => { onChange(a.id); close(); }}><b>{a.name}</b><small>{a.description}</small></button>)}<button className="add" onClick={() => { close(); go({ name: 'settings', tab: 'agents' }); }}>Make your own agent…</button></div>}</Pop>;
 }
 export const usable = (p: Provider) => { const st = status(p.id); return p.kind === 'local' ? !!S.probes[p.id]?.signedIn || !!p.custom : p.kind === 'api' ? !!st?.hasKey || !!p.noKey : !!st?.installed; };
-export function BrainPicker({ value, onChange }: { value: Brain; onChange: (b: Brain) => void }) {
-  return <Pop className="brain" title="Brain: the model that answers" label={<><Dot id={value.provider} />{modelName(value) || 'Choose a model'}{value.effort && <small>{value.effort}</small>}</>}>{close => <BrainSheet value={value} onChange={onChange} close={close} />}</Pop>;
+export function BrainPicker({ value, onChange, allowAuto = true }: { value: Brain; onChange: (b: Brain) => void; allowAuto?: boolean }) {
+  return <Pop className={`brain ${value.provider === AUTO_PROVIDER_ID ? 'auto-on' : ''}`} title="Brain: the model that answers" label={<><Dot id={value.provider} />{modelName(value) || 'Choose a model'}{value.effort && <small>{value.effort}</small>}</>}>{close => <BrainSheet value={value} onChange={onChange} close={close} allowAuto={allowAuto} />}</Pop>;
 }
-function BrainSheet({ value, onChange, close }: { value: Brain; onChange: (b: Brain) => void; close: () => void }) {
-  const [pid, setPid] = useState(value.provider), [q, setQ] = useState(''), list = S.models[pid], p = provider(pid), st = status(pid);
-  useEffect(() => { void models(pid); setQ(''); }, [pid]);
+function BrainSheet({ value, onChange, close, allowAuto }: { value: Brain; onChange: (b: Brain) => void; close: () => void; allowAuto: boolean }) {
+  const [pid, setPid] = useState(value.provider === AUTO_PROVIDER_ID ? (S.boot!.providers[0]?.id ?? 'claude-plan') : value.provider), [q, setQ] = useState(''), list = S.models[pid], p = provider(pid), st = status(pid), policy = S.boot!.settings.routerPolicy;
+  useEffect(() => { if (pid !== AUTO_PROVIDER_ID) void models(pid); setQ(''); }, [pid]);
   const groups: [string, Provider[]][] = [['Your plans', S.boot!.providers.filter(p => p.kind === 'plan')], ['This computer', S.boot!.providers.filter(p => p.kind === 'local' && usable(p))], ['Your keys', S.boot!.providers.filter(p => p.kind === 'api' && usable(p))], ['Other agents', S.boot!.providers.filter(p => p.kind === 'agent' && usable(p))]];
   const guard = p?.freeOnly && !S.boot!.settings.freeGuardOff.includes(pid), shown = Array.isArray(list) ? list.filter(m => (!guard || m.free) && (m.id + m.name).toLowerCase().includes(q.toLowerCase())) : [];
   const efforts = Array.isArray(list) ? list.find(m => m.id === value.model)?.efforts : undefined;
-  return <div className="brains">
+  return <div className="brains-wrap">
+    {allowAuto && <div className={`autopilot-bar ${value.provider === AUTO_PROVIDER_ID ? 'on' : ''}`}>
+      <button type="button" className="autopilot-pick" onClick={() => { onChange(AUTO_BRAIN); close(); }}><Dot id={AUTO_PROVIDER_ID} /><span><b>Auto-Pilot (Smart Router)</b><small>Automatically picks the right model per message &amp; protects your plan limits</small></span></button>
+      <div className="seg">{([['quality', 'Quality'], ['balanced', 'Balanced'], ['frugal', 'Save limits']] as [RouterPolicy, string][]).map(([k, n]) => <button key={k} type="button" className={policy === k ? 'on' : ''} onClick={() => { void save({ routerPolicy: k }); onChange(AUTO_BRAIN); }}>{n}</button>)}</div>
+    </div>}
+    <div className="brains">
     <div className="brains-left">{groups.map(([g, ps]) => ps.length > 0 && <section key={g}><h4>{g}</h4>{ps.map(p => <button key={p.id} className={p.id === pid ? 'on' : ''} onClick={() => setPid(p.id)}><Dot id={p.id} /><span>{p.name}</span>{status(p.id)?.limit && <em>limit</em>}</button>)}</section>)}<button className="add" onClick={() => { close(); go({ name: 'settings', tab: 'brains' }); }}>Add a service…</button></div>
     <div className="brains-right">
       {st?.limit && <p className="hint warn">Limit reached{st.limit.resetsAt ? `. Back ${when(st.limit.resetsAt)}` : ''}.</p>}
       {Array.isArray(list) && list.length > 8 && <input autoFocus placeholder="Find a model" value={q} onChange={e => setQ(e.target.value)} />}
       <div className="models">{list === 'loading' || !list ? <p className="hint">Asking {p?.name}…</p> : !Array.isArray(list) ? <p className="hint bad">{list.error} <button className="link" onClick={() => void models(pid, true)}>Try again</button></p> : shown.slice(0, 200).map(m => <button key={m.id} className={m.id === value.model && pid === value.provider ? 'on' : ''} title={m.id} onClick={() => { onChange({ provider: pid, model: m.id, effort: m.efforts?.includes(value.effort ?? '') ? value.effort : undefined }); if (!m.efforts?.length) close(); }}><span>{m.name}</span>{m.free && <em className="good">free</em>}</button>)}{Array.isArray(list) && !shown.length && <p className="hint">No models match.</p>}</div>
       {!!efforts?.length && pid === value.provider && <div className="effort"><h4>Thinking</h4><div className="seg">{['', ...efforts].map(e => <button key={e} className={(value.effort ?? '') === e ? 'on' : ''} onClick={() => onChange({ ...value, effort: (e || undefined) as Brain['effort'] })}>{e || 'default'}</button>)}</div></div>}
-    </div></div>;
+    </div></div></div>;
 }
 export function Toggle({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) { return <button type="button" role="switch" aria-checked={on} aria-label={label} className={`toggle ${on ? 'on' : ''}`} onClick={() => set(!on)}><i /></button>; }
 /** Two clicks for anything that cannot be undone. */

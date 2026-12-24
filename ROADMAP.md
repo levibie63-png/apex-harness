@@ -2,24 +2,24 @@
 
 This roadmap reflects the actual current state of **Apex Harness** and planned areas of investment. Timelines are intentionally not promised; priorities adjust based on engineering reliability and community feedback.
 
-## Current Baseline (`v1.1.0`)
+## Current Baseline (`v1.2.0`)
 
-- Headless TypeScript orchestration core (`src/core/`) with full automated unit/integration test suite.
-- Desktop Electron + React 19 workspace with Windows x64 NSIS packaging.
+- Headless TypeScript orchestration core (`src/core/`) with **80 automated tests** passing in CI on Windows and Linux.
+- Desktop Electron + React 19 workspace with Windows (`nsis`), macOS (`dmg`/`zip`), and Linux (`AppImage`/`deb`) packaging configured.
 - 58 built-in provider entries across subscription CLIs, ACP agents, API services, and local servers.
-- Deterministic policy engine, per-folder trust, encrypted key vault, per-reply file checkpoints, Flows, Automations, MCP client, progressive `SKILL.md` skills, local memory, and Local Link HTTP/MCP bridge.
+- Signature cross-model features: Live Bake-Off Arena, Rival Verification ("Trust, But Verify"), Auto-Pilot Smart Router & Savings Dashboard, Visual Time Machine with Live Historical Snapshot Previews, Plain-English Builder View, 1-Click Project Blueprints, Curated Starter Packs, Voice Conversation Mode, and Guided Publish Helper.
+- Deterministic policy engine, per-folder trust, encrypted key vault, opt-in redacted structured logging, per-reply file checkpoints, Flows, Automations, MCP client, progressive `SKILL.md` skills, local memory, and Local Link HTTP/MCP bridge.
 
 ## Near-Term Priorities
 
-### 1. Cross-Platform Desktop Support
-- Add native macOS (`dmg`/`zip`) and Linux (`AppImage`/`deb`) packaging configurations in `electron-builder`.
-- Implement cross-platform "Open terminal here" support for macOS Terminal/iTerm and common Linux terminal emulators.
-- Verify Electron `safeStorage` behavior and tray/window polish on macOS and Linux desktops.
+### 1. Live Desktop Verification & Code Signing
+- Verify packaged macOS and Linux installers manually on native hardware and add code-signing / notarization certificates.
+- Add live visual UI screenshot capture tests and visual demo media in `README.md`.
 
-### 2. Engineering Quality & Observability
-- Add optional structured diagnostic logging (with automatic secret redaction) to help debug provider streams, ACP handshakes, and MCP server errors.
-- Add code formatting and linting checks (`eslint` / `prettier` or Biome) once community style conventions stabilize.
-- Expand automated tests for `claude.ts` stream-json edge cases, `mcp.ts` Streamable HTTP reconnects, and UI store event reducers.
+### 2. Engineering Quality & Dependency Hygiene
+- Upgrade `electron-builder` once upstream resolves transitive build-time `tar` / `minimatch` / `semver` advisories ([#5](https://github.com/levibie63-png/apex-harness/issues/5)).
+- Expand mock-process protocol tests for `src/core/engines/claude.ts` end-to-end `stream-json` turns.
+- Evaluate automated formatting/linting checks in CI.
 
 ### 3. Provider & Protocol Ecosystem
 - Keep wire adapters current as OpenAI Responses, Anthropic Messages, ACP, and MCP specifications evolve.

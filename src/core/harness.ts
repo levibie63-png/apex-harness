@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
+import { applyWinner, cloneWorkspace, detectPreviewFile, diffSandbox, snapshotTree, type TreeSnap } from './arena.ts';
+import { BLUEPRINTS, scaffoldBlueprint } from './blueprints.ts';
 import { CATALOG } from './catalog.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { Customize } from './custom.ts';
@@ -14,9 +16,14 @@ import { listModels } from './engines/wires.ts';
 import { toHtml, toMarkdown } from './export.ts';
 import { fill, GATE_RULE, verdict } from './flows.ts';
 import { Link, LinkError, type Route } from './link.ts';
+import { Logger } from './logger.ts';
 import { MemoryStore } from './memory.ts';
+import { installPack, STARTER_PACKS, uninstallPack } from './packs.ts';
+import { summarizeChanges } from './plain.ts';
 import { inside, isSecretFile, judge, privateHost, ruleKey } from './policy.ts';
 import { cleanEnv, findProgram, run, SECRET_ENV } from './proc.ts';
+import { exportCleanCopy, inspectProject } from './publish.ts';
+import { AUTO_PROVIDER_ID, chooseBrain, isAutoBrain, type RouterCandidate } from './router.ts';
 import { nextRun } from './schedule.ts';
 import { findSkills } from './skills.ts';
 import { Skydive } from './skydive.ts';
@@ -25,7 +32,8 @@ import { computerTools, helperTool, Processes, SEARCHERS, searchTool, searchWeb,
 import { McpHub } from './tools/mcp.ts';
 import { BUILTIN_TOOLS, realPath, ToolBox, walk } from './tools/toolbox.ts';
 import { Usage as Ledger } from './usage.ts';
-import { EngineError, type Ask, type Automation, type Brain, type Decision, type EngineEvent, type FileDiff, type Flow, type Hook, type Message, type Mode, type ModelInfo, type Part, type PendingAsk, type Project, type Provider, type Session, type SessionMeta, type Settings, type TurnError, type TurnRequest, type TurnResult } from './types.ts';
+import { buildFixPrompt, buildVerifyPrompt, parseVerification } from './verify.ts';
+import { EngineError, type Arena, type Ask, type Automation, type Brain, type Decision, type EngineEvent, type FileDiff, type Flow, type Hook, type Message, type Mode, type ModelInfo, type Part, type PendingAsk, type Project, type Provider, type RouteDecision, type Session, type SessionMeta, type Settings, type TurnError, type TurnRequest, type TurnResult, type Verification } from './types.ts';
 
 export interface Vault { has(id: string): boolean; get(id: string): string | undefined; set(id: string, key: string): void; clear(id: string): void }
 export type HarnessEvent =
@@ -35,12 +43,13 @@ export type HarnessEvent =
   | { type: 'reload'; sessionId: string }
   /** A thread stopped working: finished, failed or was stopped. */
   | { type: 'done'; meta: SessionMeta; error?: TurnError; text: string }
+  | { type: 'arena'; arena: Arena } | { type: 'arena-gone'; id: string }
   | { type: 'limits'; limits: Record<string, TurnError> } | { type: 'state' };
 export interface BrainState { id: string; ready: boolean; installed?: boolean; signedIn?: boolean; plan?: string; hasKey?: boolean; fromEnv?: boolean; limit?: TurnError; windows?: CodexLimits['windows']; note?: string }
 interface Run { stop: AbortController; done: Promise<void> }
 export interface Say { text: string; images?: { data: string; mime: string }[]; files?: { name: string; data: string }[]; brain?: Brain; /** The most this message may do, whatever the thread's own mode. */ cap?: Mode }
 export interface News { n: number; at: number; kind: 'finished' | 'failed' | 'asks' | 'answered'; id: string; title: string; text: string }
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 const MODES: Mode[] = ['plan', 'ask', 'edits', 'auto'];
 const norm = (p: string) => process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
@@ -50,11 +59,14 @@ export class Harness {
   private sessions = new Map<string, Session>(); private runs = new Map<string, Run>(); private asks = new Map<string, { ask: PendingAsk; settle: (d: Decision) => void }>();
   private rules = new Map<string, Set<string>>(); private acps = new Map<string, Acp>(); private hub = new McpHub(); private limits: Record<string, TurnError> = {}; private modelCache = new Map<string, { at: number; list: ModelInfo[] }>();
   private queues = new Map<string, Say[]>(); private flowing = new Map<string, { name: string; label: string; n: number; of: number }>(); private checkpoints: Checkpoints; private clock?: NodeJS.Timeout; private news: News[] = []; private newsN = 0;
-  readonly processes = new Processes(); readonly skydive: Skydive; readonly link: Link; readonly ledger: Ledger;
+  private arenas = new Map<string, Arena>(); private quotaUsed = new Map<string, number>();
+  readonly processes = new Processes(); readonly skydive: Skydive; readonly link: Link; readonly ledger: Ledger; readonly logger: Logger;
   constructor(o: { home: string; vault: Vault; emit: (e: HarnessEvent) => void; codex?: Codex; linkFile?: string; skydiveDir?: string }) {
     this.home = o.home; this.vault = o.vault; this.emit = e => { this.note(e); o.emit(e); }; this.checkpoints = new Checkpoints(join(o.home, 'checkpoints')); this.skydive = new Skydive(o.skydiveDir); this.link = new Link(o.linkFile ?? join(o.home, 'link.json'), VERSION); mkdirSync(join(o.home, 'sessions'), { recursive: true });
     this.custom = new Customize(o.home); this.memory = new MemoryStore(join(o.home, 'memory.json')); this.codex = o.codex ?? new Codex();
+    this.logger = new Logger(join(o.home, 'logs'), this.custom.settings.debugLog || /^(1|true|yes)$/i.test(process.env.APEX_DEBUG ?? ''));
     for (const f of filesIn(join(o.home, 'sessions'), '.json')) { const s = readJson<Session | null>(f, null); if (s?.id && Array.isArray(s.messages)) { settleParts(s); this.sessions.set(s.id, s); } }
+    this.loadArenas();
     this.ledger = new Ledger(join(o.home, 'usage.json'), this.sessions.values());
   }
   get settings(): Settings { return this.custom.settings; }
@@ -88,6 +100,7 @@ export class Harness {
       if (p.engine === 'codex') {
         const a = await this.codex.account(); if (!a.signedIn) return { ...base, signedIn: false, ready: false };
         const l = await this.codex.limits(), worst = l.windows.filter(w => w.used >= 100).sort((x, y) => (y.resetsAt ?? 0) - (x.resetsAt ?? 0))[0];
+        this.quotaUsed.set(id, Math.max(0, ...l.windows.map(w => w.used)));
         if (l.blocked || worst) this.setLimit(id, { code: 'limit', message: `${worst?.label ?? 'Usage'} limit reached.`, resetsAt: worst?.resetsAt }); else this.setLimit(id);
         return { ...base, signedIn: true, plan: a.plan, windows: l.windows, limit: this.limited(id), note: codexCatalogSwap() ? 'Another program replaced the model list in your Codex settings. APEX skips that and shows your plan\'s models.' : undefined };
       }
@@ -127,20 +140,21 @@ export class Harness {
   meta(s: Session): SessionMeta { const { messages, native: _n, ...m } = s; return { ...m, running: this.runs.has(s.id), count: messages.length, queue: this.queues.get(s.id)?.map(q => q.text), flow: this.flowing.get(s.id) }; }
   list(): SessionMeta[] { return [...this.sessions.values()].map(s => this.meta(s)).sort((a, b) => b.updatedAt - a.updatedAt); }
   get(id: string): Session { const s = this.sessions.get(id); if (!s) throw new Error('This session no longer exists.'); return s; }
-  /** Scratch is APEX's own folder, so it needs no question. */
-  trusted(cwd: string) { return [this.scratch(), ...this.settings.trusted].some(t => inside(norm(t), norm(cwd))); }
+  /** Scratch and Arena sandboxes are APEX's own managed folders, so they need no extra trust prompt. */
+  private arenasDir() { const d = join(this.home, 'arenas'); mkdirSync(d, { recursive: true }); return d; }
+  trusted(cwd: string) { return [this.scratch(), this.arenasDir(), ...this.settings.trusted].some(t => inside(norm(t), norm(cwd))); }
   trust(cwd: string) { if (!existsSync(cwd)) throw new Error('That folder does not exist.'); if (norm(cwd) === norm(homedir()) || resolve(cwd, '..') === resolve(cwd)) throw new Error('Choose a project folder, not your whole home folder or drive.'); this.custom.save({ trusted: [...new Set([...this.settings.trusted, resolve(cwd)])] }); this.emit({ type: 'state' }); }
-  create(o: { cwd?: string; brain?: Brain; mode?: Mode; agentId?: string; compareId?: string; automationId?: string; origin?: string; title?: string }): SessionMeta {
+  create(o: { cwd?: string; brain?: Brain; mode?: Mode; agentId?: string; compareId?: string; arenaId?: string; verify?: boolean; automationId?: string; origin?: string; title?: string }): SessionMeta {
     const cwd = o.cwd || this.settings.defaultCwd || this.scratch(), proj = this.custom.project(cwd), agent = this.custom.agents().find(a => a.id === (o.agentId ?? proj?.agentId ?? this.settings.defaultAgent)) ?? this.custom.agents()[0];
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error('That folder does not exist.');
-    const s: Session = { id: randomUUID(), title: o.title?.slice(0, 120) || 'New session', cwd: resolve(cwd), brain: o.brain ?? agent.brain ?? proj?.brain ?? this.settings.defaultBrain, mode: o.mode ?? agent.mode ?? proj?.mode ?? this.settings.defaultMode, agentId: agent.id, messages: [], createdAt: Date.now(), updatedAt: Date.now(), native: {}, compareId: o.compareId, automationId: o.automationId, origin: o.origin };
+    const s: Session = { id: randomUUID(), title: o.title?.slice(0, 120) || 'New session', cwd: resolve(cwd), brain: o.brain ?? agent.brain ?? proj?.brain ?? this.settings.defaultBrain, mode: o.mode ?? agent.mode ?? proj?.mode ?? this.settings.defaultMode, agentId: agent.id, messages: [], createdAt: Date.now(), updatedAt: Date.now(), native: {}, compareId: o.compareId, arenaId: o.arenaId, verify: o.verify, automationId: o.automationId, origin: o.origin };
     this.sessions.set(s.id, s); this.save(s); return this.meta(s);
   }
-  update(id: string, p: Partial<Pick<Session, 'title' | 'brain' | 'mode' | 'agentId' | 'pinned' | 'compareId' | 'archived'>>) {
+  update(id: string, p: Partial<Pick<Session, 'title' | 'brain' | 'mode' | 'agentId' | 'pinned' | 'compareId' | 'archived' | 'verify'>>) {
     const s = this.get(id);
-    if (p.title !== undefined) s.title = p.title.slice(0, 120) || s.title; if (p.brain) { this.provider(p.brain.provider); s.brain = p.brain; } if (p.mode && MODES.includes(p.mode)) s.mode = p.mode;
+    if (p.title !== undefined) s.title = p.title.slice(0, 120) || s.title; if (p.brain) { if (!isAutoBrain(p.brain)) this.provider(p.brain.provider); s.brain = p.brain; } if (p.mode && MODES.includes(p.mode)) s.mode = p.mode;
     if (p.agentId && p.agentId !== s.agentId) { s.agentId = p.agentId; s.native = {}; } // instructions are fixed when an engine's thread starts, so start a new one with the transcript
-    if (p.pinned !== undefined) s.pinned = p.pinned; if (p.archived !== undefined) { s.archived = p.archived; if (p.archived) s.pinned = false; } if ('compareId' in p) s.compareId = p.compareId; this.save(s); return this.meta(s);
+    if (p.pinned !== undefined) s.pinned = p.pinned; if (p.archived !== undefined) { s.archived = p.archived; if (p.archived) s.pinned = false; } if ('compareId' in p) s.compareId = p.compareId; if ('verify' in p) s.verify = p.verify; this.save(s); return this.meta(s);
   }
   async remove(id: string) { this.queues.delete(id); await this.stop(id); this.sessions.delete(id); this.processes.end(id); this.checkpoints.forget(id); rmSync(this.file(id), { force: true }); rmSync(join(this.home, 'images', id), { recursive: true, force: true }); this.emit({ type: 'gone', id }); }
   private file(id: string) { return join(this.home, 'sessions', `${id}.json`); }
@@ -156,7 +170,7 @@ export class Harness {
     const files = (o.files ?? []).slice(0, 10).map(f => this.attach(id, f));
     const user: Message = { id: randomUUID(), role: 'user', at: Date.now(), parts: [...images.map(i => ({ type: 'image' as const, ...i })), ...files, { type: 'text', text: o.text.trim() }] };
     if (!s.messages.length && s.title === 'New session') { const first = o.text.trim().split('\n')[0] || files[0]?.name || 'Image'; s.title = first.length > 64 ? first.slice(0, 64).replace(/\s+\S*$/, '') + '…' : first; }
-    s.messages.push(user); this.emit({ type: 'message', sessionId: id, message: user }); s.flowAt = undefined; await this.work(s, stop => flow ? this.follow(s, flow, slash![2] ?? '', stop, 0, o.cap) : this.exchange(s, stop, { once: o.brain, mode: o.cap }).then(m => this.prove(s, m, stop)));
+    s.messages.push(user); this.emit({ type: 'message', sessionId: id, message: user }); s.flowAt = undefined; await this.work(s, stop => flow ? this.follow(s, flow, slash![2] ?? '', stop, 0, o.cap) : this.exchange(s, stop, { once: o.brain, mode: o.cap }).then(async m => { await this.prove(s, m, stop); await this.maybeVerify(s, m, stop.signal); }));
   }
   private attach(id: string, f: { name: string; data: string }): Extract<Part, { type: 'file' }> {
     const name = basename(f.name.replace(/\\/g, '/')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(-100) || 'file', b = Buffer.from(f.data, 'base64'); if (b.length > 25_000_000) throw new Error(`${name} is larger than 25 MB.`); if (isSecretFile(name)) throw new Error(`${name} may hold passwords or keys, so it was not attached.`);
@@ -169,8 +183,8 @@ export class Harness {
   async retry(id: string, brain?: Brain): Promise<void> {
     const s = this.get(id); if (this.runs.has(id)) throw new Error('This session is still working.'); if (!s.messages.some(m => m.role === 'user')) return;
     const last = s.messages.at(-1)!; if (last.role === 'assistant' && last.error && !last.parts.some(p => p.type === 'tool')) { s.messages.pop(); for (const n of Object.values(s.native)) n.seen = Math.min(n.seen, s.messages.length); this.emit({ type: 'reload', sessionId: id }); }
-    if (brain) { this.provider(brain.provider); s.brain = brain; }
-    const at = s.flowAt, flow = at && this.custom.flows().find(f => f.id === at.id); await this.work(s, stop => flow ? this.follow(s, flow, at!.input, stop, at!.step) : this.exchange(s, stop).then(m => this.prove(s, m, stop)));
+    if (brain) { if (!isAutoBrain(brain)) this.provider(brain.provider); s.brain = brain; }
+    const at = s.flowAt, flow = at && this.custom.flows().find(f => f.id === at.id); await this.work(s, stop => flow ? this.follow(s, flow, at!.input, stop, at!.step) : this.exchange(s, stop).then(async m => { await this.prove(s, m, stop); await this.maybeVerify(s, m, stop.signal); }));
   }
   /** Hold the thread while `job` runs, tell everyone when it is over, then send whatever was typed meanwhile. */
   private async work(s: Session, job: (stop: AbortController) => Promise<unknown>): Promise<void> {
@@ -190,14 +204,15 @@ export class Harness {
     const files = parts.filter(p => p.type === 'file').map(p => p.text !== undefined ? `<attached_file name="${p.name}">\n${p.text}\n</attached_file>` : `[The user attached ${p.name}. It is saved at ${p.path}]`); if (files.length) text = `${files.join('\n\n')}\n\n${text}`;
     if (s.notes?.length) { text = `${s.notes.map(n => `[${n}]`).join('\n')}\n\n${text}`; s.notes = undefined; }
     const may = this.settings.checkpoints && this.trusted(s.cwd) && mode !== 'plan', before = may ? await this.checkpoints.take(s.id, s.cwd).catch(() => null) : null;
-    let brain = o.once ?? s.brain, m: Message; const tried = new Set<string>();
+    let brain = o.once ?? s.brain, routed: RouteDecision | undefined, m: Message; const tried = new Set<string>();
+    if (isAutoBrain(brain)) { routed = await this.routeBrain(text, images.length, files.length, mode); brain = routed.brain; this.logger.log('info', 'router.pick', { sessionId: s.id, ...routed }); }
     for (;;) {
-      m = await this.turn(s, { brain, mode, agentId, text, images, stop }); tried.add(brain.provider);
+      m = await this.turn(s, { brain, mode, agentId, text, images, stop, routed }); tried.add(brain.provider);
       if (m.error?.code !== 'limit' || this.settings.failover !== 'auto' || stop.signal.aborted) break;
       const next = this.settings.failoverOrder.find(b => !tried.has(b.provider) && !this.limited(b.provider)); if (!next) break;
-      m.parts.push({ type: 'notice', tone: 'info', text: `Continuing with ${this.provider(next.provider).name}, from your failover list.` }); this.emit({ type: 'message', sessionId: s.id, message: m }); brain = next; if (!o.once) s.brain = next;
+      m.parts.push({ type: 'notice', tone: 'info', text: `Continuing with ${this.provider(next.provider).name}, from your failover list.` }); this.emit({ type: 'message', sessionId: s.id, message: m }); brain = next; if (!o.once && !isAutoBrain(s.brain)) s.brain = next;
     }
-    if (before) { const after = await this.checkpoints.take(s.id, s.cwd).catch(() => null), n = after ? Checkpoints.diff(before, after).length : 0; if (after && n) { this.checkpoints.keep(s.id, before, after); m.snap = { before: before.id, after: after.id, files: n }; this.emit({ type: 'message', sessionId: s.id, message: m }); this.save(s); } }
+    if (before) { const after = await this.checkpoints.take(s.id, s.cwd).catch(() => null), diff = after ? Checkpoints.diff(before, after) : []; if (after && diff.length) { this.checkpoints.keep(s.id, before, after); m.snap = { before: before.id, after: after.id, files: diff.length, summary: summarizeChanges(diff), list: diff.slice(0, 40) }; this.emit({ type: 'message', sessionId: s.id, message: m }); this.save(s); } }
     return m;
   }
   private step(s: Session, text: string, step: NonNullable<Message['step']>) { const m: Message = { id: randomUUID(), role: 'user', at: Date.now(), parts: [{ type: 'text', text }], step }; s.messages.push(m); this.emit({ type: 'message', sessionId: s.id, message: m }); }
@@ -246,6 +261,8 @@ export class Harness {
   // ── Undo, branches and finding things ───────────────────────────────────
   private message(id: string, messageId: string) { const s = this.get(id), i = s.messages.findIndex(m => m.id === messageId); if (i < 0) throw new Error('That message is no longer here.'); return { s, i, m: s.messages[i] }; }
   changedBy(id: string, messageId: string) { const { m } = this.message(id, messageId); return m.snap ? this.checkpoints.changes(id, m.snap.before, m.snap.after) : []; }
+  listCheckpointFiles(sessionId: string, snapId: string) { this.get(sessionId); return this.checkpoints.listSnap(sessionId, snapId); }
+  readCheckpointFile(sessionId: string, snapId: string, relPath: string) { this.get(sessionId); return this.checkpoints.readSnapFile(sessionId, snapId, relPath); }
   /** Take back the file changes of one reply, or bring them back. */
   async undo(id: string, messageId: string, force = false): Promise<{ done: number; conflicts: string[] }> {
     const { s, m } = this.message(id, messageId); if (this.runs.has(id)) throw new Error('Wait until this session has finished working.'); if (!m.snap) throw new Error('This reply changed no files.'); if (!this.trusted(s.cwd)) throw new Error('Trust this folder first.');
@@ -300,8 +317,9 @@ export class Harness {
     for (const id of due) try { this.runAutomation(id); } catch { /* the last run is still going */ }
   }
 
-  private async turn(s: Session, o: { brain: Brain; mode: Mode; agentId: string; text: string; images: { path: string; mime: string }[]; stop: AbortController; depth?: number; askIn?: Session }): Promise<Message> {
-    const m: Message = { id: randomUUID(), role: 'assistant', at: Date.now(), parts: [], brain: { ...o.brain } }, began = Date.now();
+  private async turn(s: Session, o: { brain: Brain; mode: Mode; agentId: string; text: string; images: { path: string; mime: string }[]; stop: AbortController; depth?: number; askIn?: Session; routed?: RouteDecision }): Promise<Message> {
+    const m: Message = { id: randomUUID(), role: 'assistant', at: Date.now(), parts: [], brain: { ...o.brain }, ...(o.routed && { routed: o.routed }) }, began = Date.now();
+    this.logger.log('info', 'turn.start', { sessionId: s.id, provider: o.brain.provider, model: o.brain.model, mode: o.mode, depth: o.depth ?? 0 });
     const before = s.messages.slice(0, s.messages.findLastIndex(x => x.role === 'user')); s.messages.push(m); this.emit({ type: 'message', sessionId: s.id, message: m });
     const on = (e: EngineEvent) => this.collect(s, m, e); let saved = Date.now(), res: TurnResult, lent = false, end = () => {};
     const agent = this.custom.agents().find(a => a.id === o.agentId) ?? this.custom.agents()[0], trusted = this.trusted(s.cwd);
@@ -331,8 +349,11 @@ export class Harness {
       if (res.nativeId) s.native[provider.id] = { id: res.nativeId, seen: s.messages.length };
     } catch (e: any) { res = { error: o.stop.signal.aborted ? { code: 'stopped', message: 'Stopped.' } : { code: e.code && e instanceof EngineError ? e.code : 'other', message: e.message ?? String(e), resetsAt: e.resetsAt } }; } finally { end(); }
     m.error = res.error; m.ms = Date.now() - began;
+    this.logger.log(m.error ? 'warn' : 'info', 'turn.end', { sessionId: s.id, provider: o.brain.provider, model: o.brain.model, ms: m.ms, error: m.error?.code, message: m.error?.message });
     for (const p of m.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error';
-    if (m.usage) this.ledger.add(o.brain, m.usage, m.ms); for (const [id, a] of this.asks) if (a.ask.sessionId === s.id) { a.settle({ allow: false }); this.asks.delete(id); }
+    if (m.usage) this.ledger.add(o.brain, m.usage, m.ms, Date.now(), o.routed ? { routed: true, saved: !!o.routed.savedQuota } : undefined);
+    else if (o.routed) this.ledger.add(o.brain, { input: 0, output: 0 }, m.ms, Date.now(), { routed: true, saved: !!o.routed.savedQuota });
+    for (const [id, a] of this.asks) if (a.ask.sessionId === s.id) { a.settle({ allow: false }); this.asks.delete(id); }
     if (m.error?.code === 'limit') this.setLimit(o.brain.provider, m.error); else if (!m.error && this.limits[o.brain.provider]) this.setLimit(o.brain.provider);
     await this.hooks('turn-end', { cwd: s.cwd, error: m.error?.message }, s.cwd).catch(() => null);
     this.emit({ type: 'message', sessionId: s.id, message: m }); this.save(s); return m;
@@ -478,8 +499,271 @@ export class Harness {
     };
   }
 
+  // ── 1.2: Auto-Pilot Router, Rival Verification, Live Bake-Off Arena, Blueprints, Packs & Publish ──
+  private async routeBrain(text: string, images: number, files: number, mode: Mode): Promise<RouteDecision> {
+    const candidates: RouterCandidate[] = [], seen = new Set<string>();
+    const add = (b: Brain, free?: boolean) => {
+      if (!b.provider || !b.model || b.provider === AUTO_PROVIDER_ID) return;
+      const k = `${b.provider}:${b.model}`; if (seen.has(k)) return;
+      let p: Provider; try { p = this.provider(b.provider); } catch { return; }
+      seen.add(k);
+      candidates.push({ brain: b, provider: p, free, usedPercent: this.quotaUsed.get(p.id), limited: !!this.limited(p.id) });
+    };
+    for (const b of this.settings.failoverOrder) add(b);
+    if (!isAutoBrain(this.settings.defaultBrain)) add(this.settings.defaultBrain);
+    for (const s of this.sessions.values()) if (!isAutoBrain(s.brain)) add(s.brain);
+    for (const st of this.brains()) {
+      if (!st.ready || st.limit) continue;
+      const p = this.provider(st.id);
+      if (p.kind === 'agent') continue;
+      const cached = this.modelCache.get(p.id)?.list;
+      if (cached?.length) {
+        const pick = cached.find(m => m.isDefault) ?? cached[0];
+        add({ provider: p.id, model: pick.id }, pick.free);
+        const fast = cached.find(m => /haiku|mini|flash|free$/i.test(m.id) && m.id !== pick.id);
+        if (fast) add({ provider: p.id, model: fast.id }, fast.free);
+      } else if (p.id === 'claude-plan') {
+        add({ provider: p.id, model: 'opus' });
+        add({ provider: p.id, model: 'haiku' });
+      }
+    }
+    const fallback = !isAutoBrain(this.settings.defaultBrain) && this.settings.defaultBrain.model
+      ? this.settings.defaultBrain
+      : candidates[0]?.brain ?? { provider: 'claude-plan', model: 'opus' };
+    return chooseBrain({ text, images, files, mode, policy: this.settings.routerPolicy, quotaGuard: this.settings.routerQuotaGuard, candidates, fallback });
+  }
+
+  private async pickRivalBrain(author?: Brain): Promise<Brain | undefined> {
+    const want = this.settings.rivalBrain;
+    if (want?.provider && want.model && !isAutoBrain(want) && want.provider !== author?.provider && !this.limited(want.provider)) return want;
+    if (author) {
+      const other = await this.otherBrain(author);
+      if (other) return other;
+      for (const st of this.brains()) {
+        if (st.id === author.provider || !st.ready || st.limit) continue;
+        const p = this.provider(st.id);
+        if (p.kind === 'agent') continue;
+        const cached = this.modelCache.get(st.id)?.list;
+        const model = cached?.[0]?.id ?? this.list().find(x => x.brain.provider === st.id)?.brain.model;
+        if (model) return { provider: st.id, model };
+      }
+    }
+    return author && !isAutoBrain(author) ? author : undefined;
+  }
+
+  private async maybeVerify(s: Session, m: Message, signal: AbortSignal) {
+    const on = s.verify ?? this.settings.rivalVerify;
+    if (!on || signal.aborted || m.error || s.compareId || s.arenaId) return;
+    const touched = !!(m.snap || m.parts.some(p => p.type === 'tool' && p.kind === 'edit' && p.status === 'done'));
+    if (!touched) return;
+    await this.verifyMessage(s.id, m.id).catch(e => { this.logger.log('warn', 'verify.auto_error', { sessionId: s.id, error: String(e) }); });
+  }
+
+  /** Run an independent, read-only Rival Verification check on an assistant reply. */
+  async verifyMessage(sessionId: string, messageId: string, overrideBrain?: Brain): Promise<Verification> {
+    const { s, i, m } = this.message(sessionId, messageId);
+    if (m.role !== 'assistant') throw new Error('Only assistant replies can be verified.');
+    const rival = overrideBrain ?? await this.pickRivalBrain(m.brain);
+    if (!rival) throw new Error('No brain is configured to run verification.');
+    const userMsg = s.messages.slice(0, i).findLast(x => x.role === 'user');
+    const diffs = m.parts.flatMap(p => p.type === 'tool' && p.diffs ? p.diffs : []);
+    const changedFiles = m.snap?.list?.map(c => c.path) ?? (m.snap ? this.changedBy(sessionId, messageId).map(c => c.path) : []);
+    m.verification = { status: 'checking', brain: rival, summary: `Checking with ${rival.model}…`, issues: [], checkedAt: Date.now() };
+    this.emit({ type: 'message', sessionId: s.id, message: m });
+
+    const temp: Session = { id: randomUUID(), title: 'Verify', cwd: s.cwd, brain: rival, mode: 'plan', agentId: 'reviewer', messages: [], createdAt: Date.now(), updatedAt: Date.now(), native: {} };
+    const stop = new AbortController();
+    const prompt = buildVerifyPrompt({ request: userMsg ? sayOf(userMsg) : s.title, answer: sayOf(m), diffs, changedFiles });
+    temp.messages.push({ id: randomUUID(), role: 'user', at: Date.now(), parts: [{ type: 'text', text: prompt }] });
+    const out = await this.turn(temp, { brain: rival, mode: 'plan', agentId: 'reviewer', text: prompt, images: [], stop, depth: 1, askIn: s });
+    const v = out.error
+      ? { status: 'warn' as const, brain: rival, summary: `Could not complete verification (${out.error.message.slice(0, 120)}).`, issues: [], checkedAt: Date.now() }
+      : parseVerification(sayOf(out), rival);
+    m.verification = v;
+    this.save(s);
+    this.emit({ type: 'message', sessionId: s.id, message: m });
+    this.logger.log('info', 'verify.done', { sessionId: s.id, messageId, status: v.status, rival: rival.provider });
+    return v;
+  }
+
+  /** Send Rival Verification findings back to the session's main brain to fix. */
+  async fixVerification(sessionId: string, messageId: string): Promise<void> {
+    const { m } = this.message(sessionId, messageId);
+    if (!m.verification) throw new Error('Run verification on this reply first.');
+    await this.send(sessionId, { text: buildFixPrompt(m.verification) });
+  }
+
+  // ── Live Bake-Off Arena ──────────────────────────────────────────────────
+  private arenaFile(id: string) { return join(this.arenasDir(), id, 'arena.json'); }
+  private arenaBaselineFile(id: string) { return join(this.arenasDir(), id, 'baseline.json'); }
+  private loadArenas() {
+    const root = this.arenasDir();
+    let dirs: string[] = [];
+    try { dirs = readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return; }
+    for (const id of dirs) {
+      const a = readJson<Arena | null>(this.arenaFile(id), null);
+      if (a?.id && Array.isArray(a.slots)) {
+        for (const sl of a.slots) if (sl.status === 'running') sl.status = 'stopped';
+        this.arenas.set(a.id, a);
+      }
+    }
+  }
+  private saveArena(a: Arena) { a.updatedAt = Date.now(); writeJson(this.arenaFile(a.id), a); this.emit({ type: 'arena', arena: a }); }
+  arenasList(): Arena[] { return [...this.arenas.values()].sort((a, b) => b.updatedAt - a.updatedAt); }
+  getArena(id: string): Arena { const a = this.arenas.get(id); if (!a) throw new Error('That Live Bake-Off no longer exists.'); return a; }
+
+  async startArena(o: { text: string; cwd?: string; brains: Brain[]; agentId?: string; mode?: Mode; check?: string }): Promise<Arena> {
+    const prompt = o.text.trim();
+    if (!prompt) throw new Error('Describe what the competing AIs should build or fix.');
+    if (o.brains.length < 2 || o.brains.length > 4) throw new Error('Choose two to four brains for a Live Bake-Off.');
+    const sourceCwd = resolve(o.cwd || this.settings.defaultCwd || this.scratch());
+    if (!existsSync(sourceCwd) || !statSync(sourceCwd).isDirectory()) throw new Error('That folder does not exist.');
+    if (!this.trusted(sourceCwd)) throw new Error('Trust this folder first before running a Live Bake-Off.');
+
+    const id = randomUUID(), baseDir = join(this.arenasDir(), id), proj = this.custom.project(sourceCwd);
+    const check = o.check?.trim() || proj?.check || undefined;
+    const mode: Mode = o.mode && MODES.includes(o.mode) && o.mode !== 'plan' ? o.mode : 'edits';
+    const agentId = o.agentId || proj?.agentId || this.settings.defaultAgent;
+    const title = prompt.split('\n')[0].slice(0, 64);
+
+    mkdirSync(baseDir, { recursive: true });
+    let baseline: TreeSnap | null = null;
+    const slots: Arena['slots'] = [];
+    for (let i = 0; i < o.brains.length; i++) {
+      const brain = o.brains[i];
+      if (!isAutoBrain(brain)) this.provider(brain.provider);
+      const slotId = `slot-${i + 1}`, sandboxCwd = join(baseDir, slotId);
+      const snap = cloneWorkspace(sourceCwd, sandboxCwd);
+      if (!baseline) baseline = snap;
+      const sess = this.create({ cwd: sandboxCwd, brain, mode, agentId, arenaId: id, title: `${title} (${brain.model})` });
+      slots.push({ slotId, sessionId: sess.id, brain, sandboxCwd, status: 'running', filesChanged: 0, added: 0, removed: 0 });
+    }
+    writeJson(this.arenaBaselineFile(id), baseline ?? snapshotTree(sourceCwd));
+    const arena: Arena = { id, title, prompt, sourceCwd, agentId, mode, check, createdAt: Date.now(), updatedAt: Date.now(), slots };
+    this.arenas.set(id, arena);
+    this.saveArena(arena);
+    this.logger.log('info', 'arena.start', { arenaId: id, brains: o.brains.map(b => `${b.provider}:${b.model}`), sourceCwd });
+
+    const snapRef = baseline ?? snapshotTree(sourceCwd);
+    for (const slot of arena.slots) {
+      const began = Date.now();
+      void this.send(slot.sessionId, { text: prompt }).then(async () => {
+        const s = this.sessions.get(slot.sessionId), last = s?.messages.at(-1);
+        const finalStatus = last?.error ? (last.error.code === 'stopped' ? 'stopped' : 'error') : 'done';
+        if (last?.error) slot.error = last.error.message;
+        try {
+          const diff = diffSandbox(snapRef, sourceCwd, slot.sandboxCwd);
+          slot.filesChanged = diff.changes.length;
+          slot.added = diff.added;
+          slot.removed = diff.removed;
+        } catch { /* ignore */ }
+        if (check && finalStatus === 'done') {
+          const argv = process.platform === 'win32'
+            ? [...findProgram('powershell')!, '-NoProfile', '-NonInteractive', '-Command', `${check}; exit $LASTEXITCODE`]
+            : ['/bin/sh', '-c', check];
+          const res = await run(argv, { cwd: slot.sandboxCwd, env: cleanEnv(SECRET_ENV), timeoutMs: 180_000, cap: 20_000 });
+          slot.check = { command: check, passed: res.code === 0 && !res.timedOut, output: res.out.trim().slice(-4000) };
+        }
+        slot.ms = Date.now() - began;
+        slot.status = finalStatus;
+        this.saveArena(arena);
+      }).catch(e => {
+        slot.status = 'error';
+        slot.error = String(e?.message ?? e);
+        slot.ms = Date.now() - began;
+        this.saveArena(arena);
+      });
+    }
+    return arena;
+  }
+
+  arenaDetails(arenaId: string) {
+    const a = this.getArena(arenaId), baseline = readJson<TreeSnap>(this.arenaBaselineFile(arenaId), { files: {} });
+    return {
+      arena: a,
+      slots: a.slots.map(sl => {
+        const diff = existsSync(sl.sandboxCwd) ? diffSandbox(baseline, a.sourceCwd, sl.sandboxCwd) : { changes: [], diffs: [], added: 0, removed: 0 };
+        const previewFile = existsSync(sl.sandboxCwd) ? detectPreviewFile(sl.sandboxCwd) : null;
+        const s = this.sessions.get(sl.sessionId);
+        return { ...sl, changes: diff.changes, diffs: diff.diffs, previewFile, answer: s?.messages.at(-1) ? sayOf(s.messages.at(-1)!) : '' };
+      }),
+    };
+  }
+
+  async adoptArena(arenaId: string, sessionId: string): Promise<{ sessionId: string; applied: number; changes: { path: string; how: 'added' | 'changed' | 'deleted' }[] }> {
+    const a = this.getArena(arenaId), slot = a.slots.find(x => x.sessionId === sessionId);
+    if (!slot) throw new Error('That competitor is not part of this Live Bake-Off.');
+    if (!this.trusted(a.sourceCwd)) throw new Error('Trust the project folder first.');
+    const baseline = readJson<TreeSnap>(this.arenaBaselineFile(arenaId), { files: {} });
+
+    const next = this.create({ cwd: a.sourceCwd, brain: slot.brain, mode: a.mode, agentId: a.agentId, title: `${a.title} (adopted)` });
+    const before = await this.checkpoints.take(next.id, a.sourceCwd).catch(() => null);
+    const res = applyWinner(a.sourceCwd, baseline, slot.sandboxCwd);
+    const after = before ? await this.checkpoints.take(next.id, a.sourceCwd).catch(() => null) : null;
+
+    const s = this.get(next.id);
+    const diff = after && before ? Checkpoints.diff(before, after) : res.changes;
+    if (before && after && diff.length) this.checkpoints.keep(next.id, before, after);
+    const userMsg: Message = { id: randomUUID(), role: 'user', at: Date.now(), parts: [{ type: 'text', text: a.prompt }] };
+    const winMsg: Message = {
+      id: randomUUID(), role: 'assistant', at: Date.now(), brain: slot.brain,
+      parts: [{ type: 'text', text: `Adopted winning Live Bake-Off build from **${slot.brain.model}** (${summarizeChanges(res.changes)}). You can continue working from here or click Undo below to revert.` }],
+      ...(before && after && diff.length ? { snap: { before: before.id, after: after.id, files: diff.length, summary: summarizeChanges(diff), list: diff.slice(0, 40) } } : {}),
+    };
+    s.messages.push(userMsg, winMsg);
+    this.save(s);
+
+    a.winnerSessionId = sessionId;
+    a.adoptedAt = Date.now();
+    this.saveArena(a);
+    this.logger.log('info', 'arena.adopt', { arenaId, winner: slot.brain.model, applied: res.applied });
+    return { sessionId: next.id, applied: res.applied, changes: res.changes };
+  }
+
+  synthesizeArena(arenaId: string, brain: Brain): string {
+    const details = this.arenaDetails(arenaId), a = details.arena;
+    const s = this.create({ cwd: a.sourceCwd, brain, mode: a.mode, agentId: a.agentId, title: `${a.title} (combined)` });
+    const summary = details.slots.map((sl, i) => {
+      const checkLine = sl.check ? `Check (${sl.check.command}): ${sl.check.passed ? 'PASSED' : 'FAILED'}` : 'Check: none';
+      const diffsText = sl.diffs.slice(0, 8).map(d => `File ${d.path} (+${d.added} -${d.removed}):\n\`\`\`diff\n${d.diff.slice(0, 3000)}\n\`\`\``).join('\n');
+      return `<competitor number="${i + 1}" model="${sl.brain.model}" status="${sl.status}">\n${checkLine}\nSummary:\n${sl.answer.slice(0, 4000)}\n${diffsText}\n</competitor>`;
+    }).join('\n\n');
+    void this.send(s.id, { text: `Goal: ${a.prompt}\n\nMultiple AIs independently built competing solutions in isolated copies of this project:\n\n${summary}\n\nCompare the competing implementations, explain briefly which ideas from each are strongest, and implement the best combined version cleanly in this project folder.` }).catch(() => {});
+    return s.id;
+  }
+
+  async removeArena(arenaId: string) {
+    const a = this.arenas.get(arenaId);
+    if (!a) return;
+    for (const sl of a.slots) {
+      if (this.sessions.has(sl.sessionId)) await this.remove(sl.sessionId);
+    }
+    this.arenas.delete(arenaId);
+    rmSync(join(this.arenasDir(), arenaId), { recursive: true, force: true });
+    this.emit({ type: 'arena-gone', id: arenaId });
+  }
+
+  // ── Blueprints, Starter Packs & Publish Helper ──────────────────────────
+  createFromBlueprint(o: { blueprintId: string; cwd: string; brain?: Brain }) {
+    const target = resolve(o.cwd);
+    const { blueprint, created } = scaffoldBlueprint(o.blueprintId, target);
+    if (!this.trusted(target)) this.trust(target);
+    this.custom.saveProject({
+      cwd: target, name: basename(target), instructions: blueprint.instructions,
+      check: blueprint.check, fixRounds: blueprint.check ? 2 : 0,
+      agentId: blueprint.agentId, mode: blueprint.mode, brain: o.brain,
+    });
+    const session = this.create({ cwd: target, brain: o.brain, mode: blueprint.mode, agentId: blueprint.agentId, title: `${blueprint.name}` });
+    this.emit({ type: 'state' });
+    return { session, created, starterPrompt: blueprint.starterPrompt, previewFile: blueprint.previewFile };
+  }
+  installStarterPack(packId: string) { const p = installPack(this.home, this.custom, packId); this.emit({ type: 'state' }); return p; }
+  uninstallStarterPack(packId: string) { uninstallPack(this.home, this.custom, packId); this.emit({ type: 'state' }); }
+  inspectPublish(cwd: string) { return inspectProject(cwd); }
+  exportPublishCopy(cwd: string, destDir: string) { return exportCleanCopy(cwd, destDir); }
+
   async testMcp(name: string) { const s = this.settings.mcp.find(m => m.name === name); if (!s) throw new Error('Not found.'); await this.hub.tools([s]); return this.hub.status.get(name)!; }
-  state() { return { home: this.home, scratch: this.scratch(), settings: this.settings, providers: this.providers(), brains: this.brains(), agents: this.custom.agents(), commands: this.custom.commands(), flows: this.custom.flows(), automations: this.custom.automations(), projects: this.custom.projects(), searchers: Object.entries(SEARCHERS).map(([id, x]) => ({ id, ...x, hasKey: this.vault.has(`search-${id}`) })), link: this.link.on, tools: this.custom.tools(), builtinTools: BUILTIN_TOOLS, themes: this.custom.themes(), sessions: this.list(), asks: this.pending(), limits: this.limits }; }
+  state() { return { home: this.home, scratch: this.scratch(), settings: this.settings, providers: this.providers(), brains: this.brains(), agents: this.custom.agents(), commands: this.custom.commands(), flows: this.custom.flows(), automations: this.custom.automations(), projects: this.custom.projects(), searchers: Object.entries(SEARCHERS).map(([id, x]) => ({ id, ...x, hasKey: this.vault.has(`search-${id}`) })), link: this.link.on, tools: this.custom.tools(), builtinTools: BUILTIN_TOOLS, themes: this.custom.themes(), sessions: this.list(), arenas: this.arenasList(), blueprints: BLUEPRINTS, packs: STARTER_PACKS, asks: this.pending(), limits: this.limits }; }
 }
 const slashRel = (cwd: string, p: string) => { const r = relative(cwd, resolve(cwd, p)); return (r.startsWith('..') ? p : r).replace(/\\/g, '/'); };
 function settleParts(s: Session) { for (const m of s.messages) for (const p of m.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error'; }

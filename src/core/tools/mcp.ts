@@ -3,7 +3,7 @@ import { cleanEnv, findProgram, Rpc, SECRET_ENV } from '../proc.ts';
 import type { McpServer } from '../types.ts';
 
 export interface McpTool { server: string; name: string; description: string; inputSchema: Record<string, unknown> }
-const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'APEX', version: '1.1.0' } };
+const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'APEX', version: '1.2.0' } };
 
 class HttpMcp {
   private id = 1; private session?: string; private s: McpServer;

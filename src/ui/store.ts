@@ -1,18 +1,22 @@
 import { useSyncExternalStore } from 'react';
+import type { Blueprint } from '../core/blueprints.ts';
 import type { BrainState, HarnessEvent } from '../core/harness.ts';
-import type { Agent, Automation, Brain, Command, CustomTool, Flow, Message, ModelInfo, PendingAsk, Project, Provider, Session, SessionMeta, Settings, Theme, TurnError } from '../core/types.ts';
+import type { StarterPack } from '../core/packs.ts';
+import { AUTO_PROVIDER_ID } from '../core/router.ts';
+import type { Agent, Arena, Automation, Brain, Command, CustomTool, Flow, Message, ModelInfo, PendingAsk, Project, Provider, Session, SessionMeta, Settings, Theme, TurnError } from '../core/types.ts';
 
 declare global { interface Window { apex: { call(m: string, p?: unknown): Promise<{ ok?: any; error?: string }>; on(f: (e: any) => void): () => void } } }
 export async function call<T = any>(method: string, params?: unknown): Promise<T> { const r = await window.apex.call(method, params); if (r.error) throw new Error(r.error); return r.ok as T; }
 /** Run something and show its error, if any, instead of failing silently. */
 export async function tryCall<T = any>(method: string, params?: unknown): Promise<T | undefined> { try { return await call<T>(method, params); } catch (e: any) { toast(e.message, 'bad'); return undefined; } }
 
-export type View = { name: 'home'; cwd?: string } | { name: 'session'; id: string } | { name: 'compare'; id?: string } | { name: 'settings'; tab: string } | { name: 'flows' } | { name: 'automations' } | { name: 'usage' } | { name: 'project'; cwd: string };
+export type View = { name: 'home'; cwd?: string } | { name: 'session'; id: string } | { name: 'compare'; id?: string } | { name: 'arena'; id?: string } | { name: 'blueprints' } | { name: 'settings'; tab: string } | { name: 'flows' } | { name: 'automations' } | { name: 'usage' } | { name: 'project'; cwd: string };
 export type PanelName = 'changes' | 'files' | 'preview';
-interface Boot { home: string; scratch: string; version: string; hotkeys: Record<string, boolean>; settings: Settings; providers: Provider[]; brains: BrainState[]; agents: Agent[]; commands: Command[]; flows: Flow[]; automations: Automation[]; projects: Project[]; searchers: { id: string; name: string; note: string; keyUrl?: string; hasKey: boolean }[]; link: boolean; tools: CustomTool[]; builtinTools: { name: string; description: string; kind: string }[]; themes: Theme[]; sessions: SessionMeta[]; asks: PendingAsk[]; limits: Record<string, TurnError> }
+export interface SnapPreview { sessionId: string; snapId: string; label: string; file: string }
+interface Boot { home: string; scratch: string; version: string; hotkeys: Record<string, boolean>; settings: Settings; providers: Provider[]; brains: BrainState[]; agents: Agent[]; commands: Command[]; flows: Flow[]; automations: Automation[]; projects: Project[]; searchers: { id: string; name: string; note: string; keyUrl?: string; hasKey: boolean }[]; link: boolean; tools: CustomTool[]; builtinTools: { name: string; description: string; kind: string }[]; themes: Theme[]; sessions: SessionMeta[]; arenas: Arena[]; blueprints: Blueprint[]; packs: StarterPack[]; asks: PendingAsk[]; limits: Record<string, TurnError> }
 export const S = {
   boot: null as Boot | null, view: { name: 'home' } as View, open: new Map<string, Session>(), probes: {} as Record<string, BrainState>, models: {} as Record<string, ModelInfo[] | 'loading' | { error: string }>,
-  toasts: [] as { id: number; text: string; tone: string }[], panel: null as null | PanelName, focus: 0, palette: false, sideOff: false, speaking: '', find: '', drafts: new Map<string, string>(), preview: new Map<string, string>(),
+  toasts: [] as { id: number; text: string; tone: string }[], panel: null as null | PanelName, focus: 0, palette: false, sideOff: false, speaking: '', find: '', drafts: new Map<string, string>(), preview: new Map<string, string>(), snapPreview: null as SnapPreview | null, publishCwd: null as string | null,
 };
 let version = 0, queued = false; const subs = new Set<() => void>();
 export function bump() { if (queued) return; queued = true; setTimeout(() => { queued = false; version++; subs.forEach(f => f()); }, 24); }
@@ -38,7 +42,9 @@ function onEvent(e: HarnessEvent | { type: 'focus-composer' } | { type: 'open-se
   else if (e.type === 'part') { const s = S.open.get(e.sessionId), m = s && own(s, e.messageId); if (m) { const p = e.part, i = p.type === 'tool' ? m.parts.findIndex(x => x.type === 'tool' && x.id === p.id) : -1; if (i >= 0) m.parts[i] = { ...m.parts[i], ...p } as typeof p; else m.parts.push(p); } }
   else if (e.type === 'ask') b.asks.push(e.ask); else if (e.type === 'answered') b.asks = b.asks.filter(a => a.id !== e.id);
   else if (e.type === 'limits') { b.limits = e.limits; for (const x of b.brains) x.limit = e.limits[x.id]; for (const x of Object.values(S.probes)) x.limit = e.limits[x.id]; }
-  else if (e.type === 'done') { if (b.settings.readAloudAuto && !e.error && S.view.name === 'session' && S.view.id === e.meta.id) { const m = S.open.get(e.meta.id)?.messages.at(-1); if (m) speak(m); } } else if (e.type === 'open-session') go({ name: 'session', id: e.id }); else if (e.type === 'reload') void load(e.sessionId); else if (e.type === 'state') void refresh(); else if (e.type === 'focus-composer') S.focus++; else if (e.type === 'error') toast(e.message, 'bad');
+  else if (e.type === 'arena') { const i = b.arenas.findIndex(a => a.id === e.arena.id); if (i >= 0) b.arenas[i] = e.arena; else b.arenas.unshift(e.arena); b.arenas.sort((x, y) => y.updatedAt - x.updatedAt); }
+  else if (e.type === 'arena-gone') { b.arenas = b.arenas.filter(a => a.id !== e.id); if (S.view.name === 'arena' && S.view.id === e.id) S.view = { name: 'arena' }; }
+  else if (e.type === 'done') { if ((b.settings.readAloudAuto || b.settings.voiceMode) && !e.error && S.view.name === 'session' && S.view.id === e.meta.id) { const m = S.open.get(e.meta.id)?.messages.at(-1); if (m) speak(m); } } else if (e.type === 'open-session') go({ name: 'session', id: e.id }); else if (e.type === 'reload') void load(e.sessionId); else if (e.type === 'state') void refresh(); else if (e.type === 'focus-composer') S.focus++; else if (e.type === 'error') toast(e.message, 'bad');
   bump();
 }
 const sheet = new CSSStyleSheet(), user = new CSSStyleSheet(); document.adoptedStyleSheets = [sheet, user];
@@ -54,10 +60,10 @@ export async function boot() { window.apex.on(onEvent); await refresh(); for (co
 // ── Small shared helpers ──────────────────────────────────────────────────
 export const provider = (id: string) => S.boot!.providers.find(p => p.id === id);
 export function brainColor(id = ''): string {
-  if (/^(claude-plan|anthropic)$/.test(id)) return 'claude'; if (/^(chatgpt-plan|openai)$/.test(id)) return 'chatgpt'; if (/^(google-plan|google|gemini-cli)$/.test(id)) return 'google'; return provider(id)?.kind === 'local' ? 'local' : 'service';
+  if (id === AUTO_PROVIDER_ID) return 'auto'; if (/^(claude-plan|anthropic)$/.test(id)) return 'claude'; if (/^(chatgpt-plan|openai)$/.test(id)) return 'chatgpt'; if (/^(google-plan|google|gemini-cli)$/.test(id)) return 'google'; return provider(id)?.kind === 'local' ? 'local' : 'service';
 }
 export const status = (id: string): BrainState | undefined => S.probes[id] ?? S.boot!.brains.find(b => b.id === id);
-export function modelName(b: Brain) { const l = S.models[b.provider], m = Array.isArray(l) ? l.find(x => x.id === b.model) : undefined; return m?.name.replace(/ \(latest\)/, '') ?? (b.provider === 'claude-plan' ? b.model[0]?.toUpperCase() + b.model.slice(1) : b.model.split('/').at(-1)) ?? ''; }
+export function modelName(b: Brain) { if (b.provider === AUTO_PROVIDER_ID) return 'Auto-Pilot'; const l = S.models[b.provider], m = Array.isArray(l) ? l.find(x => x.id === b.model) : undefined; return m?.name.replace(/ \(latest\)/, '') ?? (b.provider === 'claude-plan' ? b.model[0]?.toUpperCase() + b.model.slice(1) : b.model.split('/').at(-1)) ?? ''; }
 export function when(t?: number) { if (!t) return ''; const d = new Date(t), same = d.toDateString() === new Date().toDateString(), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return same ? time : `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${time}`; }
 export const folder = (p: string) => S.boot && p === S.boot.scratch ? 'Scratch' : S.boot && projectOf(p)?.name || (p.split(/[\\/]/).filter(Boolean).at(-1) ?? p);
 /** Paths inside the project read better without the long way there. */

@@ -21,7 +21,7 @@ export class Acp {
       const rpc = new Rpc([...exe, ...this.command.slice(1)], { env: cleanEnv(/^(GEMINI_|GOOGLE_API|GOOGLE_GEMINI|ANTIGRAVITY_|CLAUDE|ANTHROPIC_)/i) });
       rpc.onNotify = (m, p) => { if (m === 'session/update') this.update(p.sessionId, p.update); };
       rpc.onRequest = (m, p) => this.asked(m, p); rpc.onClose = () => this.sessions.clear();
-      const i = await rpc.request('initialize', { protocolVersion: 1, clientInfo: { name: 'apex-harness', title: 'APEX', version: '1.1.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 45_000);
+      const i = await rpc.request('initialize', { protocolVersion: 1, clientInfo: { name: 'apex-harness', title: 'APEX', version: '1.2.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 45_000);
       this.caps = i.agentCapabilities ?? {}; return this.rpc = rpc;
     })().finally(() => { this.starting = undefined; });
   }

@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the verified software architecture of **Apex Harness** (`v1.1.0`), its runtime boundaries, data flow, and extension points.
+This document describes the verified software architecture of **Apex Harness** (`v1.2.0`), its runtime boundaries, data flow, and extension points.
 
 ## Design Principles
 
@@ -86,7 +86,15 @@ flowchart TB
 | `diff.ts` | LCS-based compact unified diff generator (`makeDiff`) with quadratic fallback for large edits, plus unified diff line counting (`fromUnified`). |
 | `export.ts` | Exports threads to Markdown, JSON, or standalone HTML with a strict CSP (`default-src 'none'; style-src 'unsafe-inline'`) and URI-scheme sanitization. |
 | `store.ts` | Atomic file writes (`writeText` / `writeJson` with PID temp file, rename retry for Windows file locks, optional POSIX file mode), resilient JSON loading (renames corrupted files with `.damaged-<timestamp>`), and `slug` normalization. |
-| `usage.ts` | Daily token and duration ledger (`usage.json`) decoupled from sessions so deleting threads preserves usage history. |
+| `usage.ts` | Daily token, duration, and Auto-Pilot quota-savings ledger (`usage.json`) decoupled from sessions so deleting threads preserves usage history. |
+| `arena.ts` | Live Bake-Off Arena sandbox cloning (excluding secrets, symlinks, and heavy folders), diffing, preview entry detection, and safe winner application. |
+| `router.ts` | Deterministic Auto-Pilot task classifier (`simple`/`coding`/`complex`/`creative`/`vision`) and quota-aware multi-provider brain router. |
+| `verify.ts` | Rival Verification ("Trust, But Verify") read-only audit prompt builder, verdict/issues parser, and fix-prompt generator. |
+| `plain.ts` | Pure JS/TS Plain-English Builder View translator for tool parts and checkpoint summaries (safe in both Node and browser renderer). |
+| `blueprints.ts` | Six 1-click project scaffolding blueprints (`web-app`, `browser-game`, `landing-page`, `node-cli`, `python-tool`, `research-report`). |
+| `packs.ts` | Four 1-click installable local Starter Packs (`web-designer`, `game-maker`, `bug-hunter`, `security-auditor`) bundling skills, flows, and agents. |
+| `publish.ts` | Read-only project publish readiness inspector and clean secret-free share-folder exporter. |
+| `logger.ts` | Opt-in structured JSONL diagnostic logger with automatic key/token/header redaction and file rotation. |
 | `themes.ts` | 13 built-in CSS variable themes and strict variable allowlist (`THEME_VARS`). |
 | `skydive.ts` | Optional local TCP NDJSON client for ApexSkydive 1.5 (`control-*.json` discovery under `FREEFALL_HOME` or `~/.freefall`). |
 
