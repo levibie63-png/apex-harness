@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'release', 'coverage', '.apex-harness']);
-const SKIP_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.icns', '.exe', '.blockmap', '.zip', '.asar']);
+const SKIP_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.icns', '.exe', '.blockmap', '.zip', '.asar', '.mp4', '.webm']);
 const SKIP_FILES = new Set(['package-lock.json']);
 
 // Patterns that should never appear in committed repository files.

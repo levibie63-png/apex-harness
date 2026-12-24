@@ -240,6 +240,7 @@ main{min-width:0;min-height:0;display:flex;flex-direction:column}.bar{height:44p
 .verify{margin-top:9px;border:1px solid var(--line);border-radius:calc(var(--radius)*.8);background:var(--panel);padding:8px 11px;font-size:.92em}
 .verify.pass{border-color:color-mix(in srgb,var(--good) 45%,var(--line))}
 .verify.warn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.verify.inconclusive{border-style:dashed;border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
 .verify.fail{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
 .verify.checking{display:flex;align-items:center;gap:9px;color:var(--muted)}
 .verify summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;flex-wrap:wrap}
@@ -272,8 +273,12 @@ main{min-width:0;min-height:0;display:flex;flex-direction:column}.bar{height:44p
 .arena-badges{display:flex;flex-wrap:wrap;gap:6px}
 .pill{display:inline-flex;align-items:center;gap:4px;font-size:.8em;padding:2px 8px;border-radius:999px;background:var(--bg);border:1px solid var(--line);color:var(--muted)}
 .pill.good{border-color:color-mix(in srgb,var(--good) 45%,var(--line));color:var(--good)}
+.pill.warn{border-color:color-mix(in srgb,var(--warn) 50%,var(--line));color:var(--warn)}
 .pill.bad{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));color:var(--bad)}
 .pill.working{color:var(--accent)}
+.arena-note{margin:-4px 0 14px;padding:8px 12px;border-radius:calc(var(--radius)*.8);border:1px solid var(--line);background:var(--panel);font-size:.86em;line-height:1.45}
+.arena-banner{display:flex;align-items:center;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--warn) 9%,var(--panel));font-size:.86em;color:var(--muted)}
+.arena-confirm{margin:10px 12px 0;padding:12px 14px;border-radius:var(--radius)}
 .arena-tabs{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .arena-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .arena-frame{width:100%;height:100%;min-height:360px;border:0;background:#fff}

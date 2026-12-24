@@ -1,7 +1,7 @@
 {
   "name": "apex-harness",
   "productName": "APEX Harness",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "A customizable, model-agnostic desktop workspace and agentic AI coding harness",
   "license": "Apache-2.0",
   "private": true,

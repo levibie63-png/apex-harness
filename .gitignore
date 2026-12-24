@@ -30,9 +30,10 @@ auth.json
 .credentials.json
 credentials.json
 
-# Local runtime state
+# Local runtime state & QA capture artifacts
 .apex-harness/
 .freefall/
+qa/
 
 # OS and editor artifacts
 .DS_Store

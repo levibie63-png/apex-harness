@@ -25,25 +25,42 @@ export interface PublishReport {
 }
 
 const SKIP = new Set(['node_modules', '.git', 'dist', 'release', '.next', '.venv', 'venv', '__pycache__', '.cache']);
+const INLINE_SECRET = /\b(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{15,}|nvapi-[A-Za-z0-9_-]{20,})|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/;
 
 export function inspectProject(cwd: string): PublishReport {
   const root = resolve(cwd);
   if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error('That folder does not exist.');
 
   const secretFiles: string[] = [];
-  let fileCount = 0;
+  const inlineSecretFiles: string[] = [];
+  let fileCount = 0, scannedText = 0;
   const top = new Set<string>();
   const walk = (dir: string, depth = 0) => {
     let list;
     try { list = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
+      if (e.isSymbolicLink()) continue;
       const full = join(dir, e.name);
       if (depth === 0) top.add(e.name.toLowerCase());
       if (e.isDirectory()) {
         if (!SKIP.has(e.name) && depth < 5 && fileCount < 5000) walk(full, depth + 1);
       } else if (e.isFile()) {
         fileCount++;
-        if (isSecretFile(full)) secretFiles.push(relative(root, full).replace(/\\/g, '/'));
+        const rel = relative(root, full).replace(/\\/g, '/');
+        if (isSecretFile(full)) {
+          secretFiles.push(rel);
+        } else if (scannedText < 500) {
+          try {
+            const st = statSync(full);
+            if (st.size > 0 && st.size <= 512_000) {
+              const buf = readFileSync(full);
+              if (!buf.subarray(0, 4000).includes(0)) {
+                scannedText++;
+                if (INLINE_SECRET.test(buf.toString('utf8'))) inlineSecretFiles.push(rel);
+              }
+            }
+          } catch { /* unreadable */ }
+        }
       }
     }
   };
@@ -59,7 +76,8 @@ export function inspectProject(cwd: string): PublishReport {
   const hasGitignore = top.has('.gitignore');
 
   const checks: PublishCheck[] = [
-    { label: 'No secret files exposed', ok: secretFiles.length === 0, note: secretFiles.length ? `Found ${secretFiles.slice(0, 4).join(', ')} — keep these private and out of uploads.` : 'No .env or private key files found.' },
+    { label: 'No secret files exposed', ok: secretFiles.length === 0, note: secretFiles.length ? `Found ${secretFiles.slice(0, 4).join(', ')} — automatically excluded from Export Clean Copy, and keep out of uploads.` : 'No .env or private key files found.' },
+    { label: 'No hardcoded API keys detected in code', ok: inlineSecretFiles.length === 0, note: inlineSecretFiles.length ? `Possible secret pattern found inside ${inlineSecretFiles.slice(0, 4).join(', ')} — remove keys from code before sharing (Export Clean Copy only skips secret files, not text inside code).` : `Scanned ${scannedText} text file${scannedText === 1 ? '' : 's'} for common API key and private key patterns.` },
     { label: 'Main project file found', ok: !!entryFile, note: entryFile ? `Detected ${entryFile} (${kind.replace('-', ' ')}).` : 'No index.html or package.json at the top level.' },
     { label: 'Ignore file (.gitignore)', ok: hasGitignore, note: hasGitignore ? '.gitignore is present.' : 'Recommended before uploading to GitHub so temporary files stay private.' },
     { label: 'Git version control', ok: hasGit, note: hasGit ? 'This folder is already a Git repository.' : 'Not initialized as Git yet — fine for direct web uploads or clean folder exports.' },
@@ -111,6 +129,7 @@ export function exportCleanCopy(sourceCwd: string, destDir: string): { copied: n
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
+      if (e.isSymbolicLink()) continue;
       const full = join(dir, e.name);
       if (e.isDirectory()) {
         if (!SKIP.has(e.name)) walk(full);

@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the verified software architecture of **Apex Harness** (`v1.2.0`), its runtime boundaries, data flow, and extension points.
+This document describes the verified software architecture of **Apex Harness** (`v1.2.1`), its runtime boundaries, data flow, and extension points.
 
 ## Design Principles
 

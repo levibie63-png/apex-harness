@@ -19,7 +19,7 @@ function Sidebar() {
     {busy && <button className="halt" onClick={() => void tryCall('stopAll')}><OctagonX size={15} />Stop everything</button>}{page('usage', 'Usage', BarChart3)}<button className={v.name === 'settings' ? 'on' : ''} onClick={() => go({ name: 'settings', tab: 'you' })}><Gear size={15} />Settings</button></aside>;
 }
 function Home({ cwd }: { cwd?: string }) {
-  const b = useStore().boot!, s = b.settings, shows = s.homeShows, recent = b.sessions.filter(x => !x.archived && !x.compareId).slice(0, 5);
+  const b = useStore().boot!, s = b.settings, shows = s.homeShows, recent = b.sessions.filter(x => !x.archived && !x.compareId && !x.arenaId).slice(0, 5);
   return <main className="home"><div className="bar" /><div className="scroll"><div className="center"><h1>{s.greeting || 'What are you working on?'}</h1><Composer key={cwd ?? ''} cwd={cwd} />
     {shows.includes('tiles') && !!s.tiles.length && <div className="starts">{s.tiles.map((t, i) => { const I = ICONS[t.icon] ?? Sparkles; return <button key={i} onClick={() => begin(t.text, cwd)}><I size={15} />{t.title}</button>; })}</div>}
     {shows.includes('recent') && !!recent.length && <section className="status"><h4>Lately</h4>{recent.map(x => <button key={x.id} className="recent" onClick={() => go({ name: 'session', id: x.id })}><Dot id={x.brain.provider} /><b>{x.title}</b><span>{folder(x.cwd)}, {when(x.updatedAt)}</span></button>)}</section>}
@@ -36,7 +36,7 @@ function Compare({ id }: { id?: string }) {
 }
 const toggle = (p: 'changes' | 'files' | 'preview') => { if (S.view.name !== 'session') return; S.panel = S.panel === p ? null : p; bump(); };
 const DO: Record<string, () => void> = { new: () => { S.focus++; go({ name: 'home' }); }, palette: () => { S.palette = !S.palette; bump(); }, settings: () => go({ name: 'settings', tab: 'you' }), stop: () => { hush(); if (S.view.name === 'session') void tryCall('session.stop', { id: S.view.id }); }, sidebar: () => { S.sideOff = !S.sideOff; bump(); }, changes: () => toggle('changes'), files: () => toggle('files'), preview: () => toggle('preview'), dictate: () => { S.focus++; bump(); setTimeout(() => void tryCall('dictate'), 60); },
-  next: () => { const l = S.boot!.sessions.filter(s => !s.archived && !s.compareId), i = l.findIndex(s => S.view.name === 'session' && s.id === S.view.id); if (l.length) go({ name: 'session', id: l[(i + 1) % l.length].id }); } };
+  next: () => { const l = S.boot!.sessions.filter(s => !s.archived && !s.compareId && !s.arenaId), i = l.findIndex(s => S.view.name === 'session' && s.id === S.view.id); if (l.length) go({ name: 'session', id: l[(i + 1) % l.length].id }); } };
 function App() {
   const st = useStore(), v = st.view;
   useEffect(() => { const k = (e: KeyboardEvent) => { if (!S.boot || (e.target as HTMLElement).closest?.('.keybox')) return; const c = combo(e), id = Object.keys(DO).find(x => keyOf(x) === c); if (id && c) { e.preventDefault(); DO[id](); } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);

@@ -30,7 +30,7 @@ export class Codex {
       const rpc = new Rpc([...exe, ...args], { env: cleanEnv(/^(OPENAI_|CODEX_)/i), jsonrpc: false });
       rpc.onNotify = (m, p) => this.notify(m, p); rpc.onRequest = (m, p) => this.asked(m, p);
       rpc.onClose = () => { for (const l of this.live.values()) l.finish({ error: { code: 'other', message: 'Codex closed unexpectedly.' } }); this.live.clear(); this.loaded.clear(); };
-      await rpc.request('initialize', { clientInfo: { name: 'apex_harness', title: 'APEX', version: '1.2.0' }, capabilities: null }, 30_000);
+      await rpc.request('initialize', { clientInfo: { name: 'apex_harness', title: 'APEX', version: '1.2.1' }, capabilities: null }, 30_000);
       rpc.notify('initialized'); return this.rpc = rpc;
     })().finally(() => { this.starting = undefined; });
   }

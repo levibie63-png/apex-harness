@@ -2,10 +2,10 @@
 
 This roadmap reflects the actual current state of **Apex Harness** and planned areas of investment. Timelines are intentionally not promised; priorities adjust based on engineering reliability and community feedback.
 
-## Current Baseline (`v1.2.0`)
+## Current Baseline (`v1.2.1`)
 
-- Headless TypeScript orchestration core (`src/core/`) with **80 automated tests** passing in CI on Windows and Linux.
-- Desktop Electron + React 19 workspace with Windows (`nsis`), macOS (`dmg`/`zip`), and Linux (`AppImage`/`deb`) packaging configured.
+- Headless TypeScript orchestration core (`src/core/`) with **85 automated tests** passing on Windows and Linux.
+- Desktop Electron + React 19 workspace verified on **Windows x64** (`nsis`), with experimental macOS (`dmg`/`zip`) and Linux (`AppImage`/`deb`) packaging targets configured pending native hardware verification.
 - 58 built-in provider entries across subscription CLIs, ACP agents, API services, and local servers.
 - Signature cross-model features: Live Bake-Off Arena, Rival Verification ("Trust, But Verify"), Auto-Pilot Smart Router & Savings Dashboard, Visual Time Machine with Live Historical Snapshot Previews, Plain-English Builder View, 1-Click Project Blueprints, Curated Starter Packs, Voice Conversation Mode, and Guided Publish Helper.
 - Deterministic policy engine, per-folder trust, encrypted key vault, opt-in redacted structured logging, per-reply file checkpoints, Flows, Automations, MCP client, progressive `SKILL.md` skills, local memory, and Local Link HTTP/MCP bridge.

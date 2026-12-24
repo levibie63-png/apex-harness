@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import { applyWinner, cloneWorkspace, detectPreviewFile, diffSandbox, snapshotTree, type TreeSnap } from './arena.ts';
+import { applyWinner, cloneWorkspace, detectPreviewFile, diffSandbox, planWinner, snapshotTree, type TreeSnap } from './arena.ts';
 import { BLUEPRINTS, scaffoldBlueprint } from './blueprints.ts';
 import { CATALOG } from './catalog.ts';
 import { Checkpoints } from './checkpoints.ts';
@@ -49,7 +49,7 @@ export interface BrainState { id: string; ready: boolean; installed?: boolean; s
 interface Run { stop: AbortController; done: Promise<void> }
 export interface Say { text: string; images?: { data: string; mime: string }[]; files?: { name: string; data: string }[]; brain?: Brain; /** The most this message may do, whatever the thread's own mode. */ cap?: Mode }
 export interface News { n: number; at: number; kind: 'finished' | 'failed' | 'asks' | 'answered'; id: string; title: string; text: string }
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 
 const MODES: Mode[] = ['plan', 'ask', 'edits', 'auto'];
 const norm = (p: string) => process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
@@ -556,33 +556,51 @@ export class Harness {
     if (!on || signal.aborted || m.error || s.compareId || s.arenaId) return;
     const touched = !!(m.snap || m.parts.some(p => p.type === 'tool' && p.kind === 'edit' && p.status === 'done'));
     if (!touched) return;
-    await this.verifyMessage(s.id, m.id).catch(e => { this.logger.log('warn', 'verify.auto_error', { sessionId: s.id, error: String(e) }); });
+    await this.verifyMessage(s.id, m.id, undefined, signal).catch(e => { this.logger.log('warn', 'verify.auto_error', { sessionId: s.id, error: String(e) }); });
   }
 
   /** Run an independent, read-only Rival Verification check on an assistant reply. */
-  async verifyMessage(sessionId: string, messageId: string, overrideBrain?: Brain): Promise<Verification> {
+  async verifyMessage(sessionId: string, messageId: string, overrideBrain?: Brain, parentSignal?: AbortSignal): Promise<Verification> {
     const { s, i, m } = this.message(sessionId, messageId);
     if (m.role !== 'assistant') throw new Error('Only assistant replies can be verified.');
     const rival = overrideBrain ?? await this.pickRivalBrain(m.brain);
     if (!rival) throw new Error('No brain is configured to run verification.');
+    const independent = !m.brain || rival.provider !== m.brain.provider;
     const userMsg = s.messages.slice(0, i).findLast(x => x.role === 'user');
     const diffs = m.parts.flatMap(p => p.type === 'tool' && p.diffs ? p.diffs : []);
     const changedFiles = m.snap?.list?.map(c => c.path) ?? (m.snap ? this.changedBy(sessionId, messageId).map(c => c.path) : []);
-    m.verification = { status: 'checking', brain: rival, summary: `Checking with ${rival.model}…`, issues: [], checkedAt: Date.now() };
+    m.verification = { status: 'checking', brain: rival, summary: `Checking with ${rival.model}…`, issues: [], checkedAt: Date.now(), independent };
     this.emit({ type: 'message', sessionId: s.id, message: m });
 
     const temp: Session = { id: randomUUID(), title: 'Verify', cwd: s.cwd, brain: rival, mode: 'plan', agentId: 'reviewer', messages: [], createdAt: Date.now(), updatedAt: Date.now(), native: {} };
     const stop = new AbortController();
-    const prompt = buildVerifyPrompt({ request: userMsg ? sayOf(userMsg) : s.title, answer: sayOf(m), diffs, changedFiles });
-    temp.messages.push({ id: randomUUID(), role: 'user', at: Date.now(), parts: [{ type: 'text', text: prompt }] });
-    const out = await this.turn(temp, { brain: rival, mode: 'plan', agentId: 'reviewer', text: prompt, images: [], stop, depth: 1, askIn: s });
-    const v = out.error
-      ? { status: 'warn' as const, brain: rival, summary: `Could not complete verification (${out.error.message.slice(0, 120)}).`, issues: [], checkedAt: Date.now() }
-      : parseVerification(sayOf(out), rival);
+    const onAbort = () => stop.abort(parentSignal?.reason ?? new Error('Stopped'));
+    if (parentSignal?.aborted) onAbort();
+    else parentSignal?.addEventListener('abort', onAbort, { once: true });
+
+    let v: Verification;
+    try {
+      const prompt = buildVerifyPrompt({ request: userMsg ? sayOf(userMsg) : s.title, answer: sayOf(m), diffs, changedFiles });
+      temp.messages.push({ id: randomUUID(), role: 'user', at: Date.now(), parts: [{ type: 'text', text: prompt }] });
+      const out = await this.turn(temp, { brain: rival, mode: 'plan', agentId: 'reviewer', text: prompt, images: [], stop, depth: 1, askIn: s });
+      if (stop.signal.aborted || out.error?.code === 'stopped') {
+        v = { status: 'inconclusive', brain: rival, independent, summary: 'Verification was stopped before it finished.', issues: [], checkedAt: Date.now() };
+      } else if (out.error) {
+        v = { status: 'inconclusive', brain: rival, independent, summary: `Verification could not finish (${out.error.message.slice(0, 140)}).`, issues: [], checkedAt: Date.now() };
+      } else {
+        v = parseVerification(sayOf(out), rival, Date.now(), { independent });
+      }
+    } catch (e: any) {
+      const msg = String(e?.message ?? e ?? 'unexpected error').slice(0, 140);
+      v = { status: 'inconclusive', brain: rival, independent, summary: `Verification failed to run (${msg}).`, issues: [], checkedAt: Date.now() };
+    } finally {
+      parentSignal?.removeEventListener('abort', onAbort);
+    }
+
     m.verification = v;
     this.save(s);
     this.emit({ type: 'message', sessionId: s.id, message: m });
-    this.logger.log('info', 'verify.done', { sessionId: s.id, messageId, status: v.status, rival: rival.provider });
+    this.logger.log('info', 'verify.done', { sessionId: s.id, messageId, status: v.status, rival: rival.provider, independent });
     return v;
   }
 
@@ -590,6 +608,9 @@ export class Harness {
   async fixVerification(sessionId: string, messageId: string): Promise<void> {
     const { m } = this.message(sessionId, messageId);
     if (!m.verification) throw new Error('Run verification on this reply first.');
+    if (m.verification.status === 'inconclusive' && !m.verification.issues.length) {
+      throw new Error('Verification did not finish, so there are no verified findings to fix yet. Run verification again first.');
+    }
     await this.send(sessionId, { text: buildFixPrompt(m.verification) });
   }
 
@@ -626,20 +647,44 @@ export class Harness {
     const agentId = o.agentId || proj?.agentId || this.settings.defaultAgent;
     const title = prompt.split('\n')[0].slice(0, 64);
 
+    // Validate every selected provider upfront before touching disk.
+    for (const brain of o.brains) {
+      if (!isAutoBrain(brain)) this.provider(brain.provider);
+    }
+    if (check) {
+      const verdict = judge('auto', { tool: 'arena_check', kind: 'command', title: check, command: check }, sourceCwd, new Set(), true);
+      if (verdict.do === 'block') throw new Error(`Check command blocked by safety policy: ${verdict.reason}.`);
+    }
+
     mkdirSync(baseDir, { recursive: true });
     let baseline: TreeSnap | null = null;
     const slots: Arena['slots'] = [];
-    for (let i = 0; i < o.brains.length; i++) {
-      const brain = o.brains[i];
-      if (!isAutoBrain(brain)) this.provider(brain.provider);
-      const slotId = `slot-${i + 1}`, sandboxCwd = join(baseDir, slotId);
-      const snap = cloneWorkspace(sourceCwd, sandboxCwd);
-      if (!baseline) baseline = snap;
-      const sess = this.create({ cwd: sandboxCwd, brain, mode, agentId, arenaId: id, title: `${title} (${brain.model})` });
-      slots.push({ slotId, sessionId: sess.id, brain, sandboxCwd, status: 'running', filesChanged: 0, added: 0, removed: 0 });
+    try {
+      for (let i = 0; i < o.brains.length; i++) {
+        const brain = o.brains[i];
+        const slotId = `slot-${i + 1}`, sandboxCwd = join(baseDir, slotId);
+        const snap = cloneWorkspace(sourceCwd, sandboxCwd);
+        if (!baseline) baseline = snap;
+        const sess = this.create({ cwd: sandboxCwd, brain, mode, agentId, arenaId: id, title: `${title} (${brain.model})` });
+        slots.push({ slotId, sessionId: sess.id, brain, sandboxCwd, status: 'running', filesChanged: 0, added: 0, removed: 0 });
+      }
+      writeJson(this.arenaBaselineFile(id), baseline ?? snapshotTree(sourceCwd));
+    } catch (e) {
+      // Clean up any partially created sessions and temporary workspace folders on setup failure.
+      for (const sl of slots) {
+        if (this.sessions.has(sl.sessionId)) await this.remove(sl.sessionId).catch(() => {});
+      }
+      rmSync(baseDir, { recursive: true, force: true });
+      throw e;
     }
-    writeJson(this.arenaBaselineFile(id), baseline ?? snapshotTree(sourceCwd));
-    const arena: Arena = { id, title, prompt, sourceCwd, agentId, mode, check, createdAt: Date.now(), updatedAt: Date.now(), slots };
+
+    const arena: Arena = {
+      id, title, prompt, sourceCwd, agentId, mode, check, createdAt: Date.now(), updatedAt: Date.now(),
+      skippedLarge: baseline?.skippedLarge?.length ? baseline.skippedLarge : undefined,
+      skippedSecrets: baseline?.skippedSecrets || undefined,
+      skippedSymlinks: baseline?.skippedSymlinks || undefined,
+      slots,
+    };
     this.arenas.set(id, arena);
     this.saveArena(arena);
     this.logger.log('info', 'arena.start', { arenaId: id, brains: o.brains.map(b => `${b.provider}:${b.model}`), sourceCwd });
@@ -682,23 +727,37 @@ export class Harness {
     return {
       arena: a,
       slots: a.slots.map(sl => {
-        const diff = existsSync(sl.sandboxCwd) ? diffSandbox(baseline, a.sourceCwd, sl.sandboxCwd) : { changes: [], diffs: [], added: 0, removed: 0 };
+        const diff = existsSync(sl.sandboxCwd) ? diffSandbox(baseline, a.sourceCwd, sl.sandboxCwd) : { changes: [], diffs: [], added: 0, removed: 0, deletions: [], skippedLarge: [] };
         const previewFile = existsSync(sl.sandboxCwd) ? detectPreviewFile(sl.sandboxCwd) : null;
         const s = this.sessions.get(sl.sessionId);
-        return { ...sl, changes: diff.changes, diffs: diff.diffs, previewFile, answer: s?.messages.at(-1) ? sayOf(s.messages.at(-1)!) : '' };
+        return { ...sl, changes: diff.changes, diffs: diff.diffs, deletions: diff.deletions, skippedLarge: diff.skippedLarge, previewFile, answer: s?.messages.at(-1) ? sayOf(s.messages.at(-1)!) : '' };
       }),
     };
   }
 
-  async adoptArena(arenaId: string, sessionId: string): Promise<{ sessionId: string; applied: number; changes: { path: string; how: 'added' | 'changed' | 'deleted' }[] }> {
+  async adoptArena(arenaId: string, sessionId: string, force = false): Promise<{
+    sessionId?: string;
+    applied: number;
+    changes: { path: string; how: 'added' | 'changed' | 'deleted' }[];
+    conflicts: string[];
+    deletions: string[];
+    needsConfirm?: boolean;
+  }> {
     const a = this.getArena(arenaId), slot = a.slots.find(x => x.sessionId === sessionId);
     if (!slot) throw new Error('That competitor is not part of this Live Bake-Off.');
     if (!this.trusted(a.sourceCwd)) throw new Error('Trust the project folder first.');
+    if (!existsSync(slot.sandboxCwd)) throw new Error('That competitor workspace is no longer on disk.');
     const baseline = readJson<TreeSnap>(this.arenaBaselineFile(arenaId), { files: {} });
+
+    // Read-only pre-flight conflict & deletion check BEFORE creating a session or touching disk.
+    const plan = planWinner(a.sourceCwd, baseline, slot.sandboxCwd);
+    if (!force && (plan.conflicts.length > 0 || plan.deletions.length > 0)) {
+      return { applied: 0, changes: [], conflicts: plan.conflicts, deletions: plan.deletions, needsConfirm: true };
+    }
 
     const next = this.create({ cwd: a.sourceCwd, brain: slot.brain, mode: a.mode, agentId: a.agentId, title: `${a.title} (adopted)` });
     const before = await this.checkpoints.take(next.id, a.sourceCwd).catch(() => null);
-    const res = applyWinner(a.sourceCwd, baseline, slot.sandboxCwd);
+    const res = applyWinner(a.sourceCwd, baseline, slot.sandboxCwd, true);
     const after = before ? await this.checkpoints.take(next.id, a.sourceCwd).catch(() => null) : null;
 
     const s = this.get(next.id);
@@ -717,7 +776,7 @@ export class Harness {
     a.adoptedAt = Date.now();
     this.saveArena(a);
     this.logger.log('info', 'arena.adopt', { arenaId, winner: slot.brain.model, applied: res.applied });
-    return { sessionId: next.id, applied: res.applied, changes: res.changes };
+    return { sessionId: next.id, applied: res.applied, changes: res.changes, conflicts: [], deletions: res.deletions, needsConfirm: false };
   }
 
   synthesizeArena(arenaId: string, brain: Brain): string {

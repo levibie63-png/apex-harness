@@ -4,6 +4,19 @@ All notable changes to **Apex Harness** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] — 2026-12-24
+
+Pre-launch QA stabilization, fail-safe verification parsing, Live Bake-Off safety protections, and Electron security hardening.
+
+### Fixed
+- **Rival Verification fail-safe parsing & pipeline** (`src/core/verify.ts`, `src/core/harness.ts`, `src/ui/Thread.tsx`, `src/ui/Timeline.tsx`): Empty, malformed, template-echoed, unrecognized, errored, or aborted verification checks now produce `inconclusive` instead of falsely passing; conflicting statuses apply conservative severity precedence (`fail > warn > inconclusive > pass`); explicit `PASS` responses containing contradictory concrete issues downgrade to `warn`; single-provider fallbacks clearly label themselves as self-checks; and the UI distinguishes `pass`, `warn`, `fail`, and `inconclusive` states cleanly.
+- **Live Bake-Off Arena concurrent-edit & deletion safety** (`src/core/arena.ts`, `src/core/harness.ts`, `src/ui/Arena.tsx`): `adoptArena` now hashes live files before writing so concurrent user edits are never silently overwritten, requires explicit user confirmation before deleting project files (while preserving an Undo backup), cleans up temp folders and sessions if Arena setup fails, validates check commands against `policy.ts`, surfaces excluded secrets/symlinks/large files (`> 8 MB`), and clarifies file separation vs. OS/container process sandboxing.
+- **Electron & runtime security hardening** (`src/main/main.ts`, `src/core/tools/mcp.ts`, `src/core/tools/toolbox.ts`, `src/core/publish.ts`, `src/core/policy.ts`, `src/core/tools/extra.ts`): Enforced fail-closed IPC `senderFrame.url` origin checks, stopped preview iframes from auto-launching external browsers on redirect, removed `cmd.exe` path interpolation in Windows `terminal()`, enforced `http(s)` on MCP HTTP URLs and web redirects, added inline hardcoded-API-key scanning to the Guided Publish Helper, and fixed CodeQL ReDoS / HTML-stripping warnings.
+- **UI & Packaging Polish**: Filtered internal Arena slot sessions out of Home's recent list and `Ctrl+Tab`, added Linux `.deb` `maintainer` metadata in `package.json`, and aligned `README.md`, `ROADMAP.md`, and `SECURITY.md` with verified platform support (Windows x64 verified; macOS/Linux experimental/unverified on native hardware).
+
+### Added
+- **QA Regression Suite (`tests/qa-regressions.test.ts`)**: Added 4 comprehensive test suites covering fail-safe Rival Verification edge cases, full error/abort verification pipelines, Arena concurrent-edit/deletion/symlink/cleanup safety, and inline secret detection (85 total automated tests passing).
+
 ## [1.2.0] — 2026-12-24
 
 Major cross-model platform update introducing five signature capabilities, cross-platform desktop packaging, diagnostic logging, and expanded protocol tests.

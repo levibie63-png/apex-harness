@@ -52,8 +52,18 @@ const web = (u: string) => { try { const x = new URL(u); if (x.protocol === 'htt
 /** A new console window. `line` is only ever one of the fixed commands below, never text from a model or a page. */
 function terminal(cwd: string, line?: string, env = cleanEnv(SECRET_ENV)) {
   if (process.platform === 'win32') {
-    const run = line ? ` -NoExit -Command "${line}"` : '';
-    spawn('cmd.exe', ['/d', '/c', `start "APEX" /D "${cwd}" powershell.exe -NoLogo${run}`], { cwd: homedir(), env, windowsVerbatimArguments: true, detached: true, stdio: 'ignore' }).unref();
+    const ps = findProgram('powershell')?.[0] ?? 'powershell.exe';
+    // Pass cwd and optional fixed command via environment variables to avoid cmd.exe/PowerShell quoting injection on paths containing & or ".
+    const script = line
+      ? 'Start-Process powershell.exe -WorkingDirectory $env:APEX_TERM_CWD -ArgumentList @("-NoLogo","-NoExit","-Command",$env:APEX_TERM_CMD)'
+      : 'Start-Process powershell.exe -WorkingDirectory $env:APEX_TERM_CWD -ArgumentList @("-NoLogo")';
+    spawn(ps, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      cwd: homedir(),
+      env: { ...env, APEX_TERM_CWD: cwd, ...(line ? { APEX_TERM_CMD: line } : {}) },
+      windowsHide: true,
+      detached: true,
+      stdio: 'ignore',
+    }).unref();
     return;
   }
   if (process.platform === 'darwin') {
@@ -106,7 +116,7 @@ const API: Record<string, (p: any) => unknown> = {
   'custom.remove': p => { if (['agents', 'commands', 'tools', 'themes', 'flows'].includes(p.kind)) h.custom.remove(p.kind, p.id); },
   'mcp.test': p => h.testMcp(p.name), 'memory.list': () => h.memory.list(), 'memory.add': p => h.memory.add(p.text, p.project), 'memory.remove': p => h.memory.remove(p.id),
   compare: p => h.compare(p), changes: p => h.changes(p.id), files: p => h.files(p.id, p.dir), 'file.read': p => h.readFile(p.id, p.path), image: p => h.image(p.id, p.path),
-  'arena.start': p => h.startArena(p), 'arena.list': () => h.arenasList(), 'arena.get': p => h.getArena(p.id), 'arena.details': p => h.arenaDetails(p.id), 'arena.adopt': p => h.adoptArena(p.id, p.sessionId), 'arena.synthesize': p => h.synthesizeArena(p.id, p.brain), 'arena.remove': p => h.removeArena(p.id),
+  'arena.start': p => h.startArena(p), 'arena.list': () => h.arenasList(), 'arena.get': p => h.getArena(p.id), 'arena.details': p => h.arenaDetails(p.id), 'arena.adopt': p => h.adoptArena(p.id, p.sessionId, !!p.force), 'arena.synthesize': p => h.synthesizeArena(p.id, p.brain), 'arena.remove': p => h.removeArena(p.id),
   'verify.run': p => h.verifyMessage(p.id, p.message, p.brain), 'verify.fix': p => h.fixVerification(p.id, p.message),
   'blueprint.create': p => h.createFromBlueprint(p), 'pack.install': p => h.installStarterPack(p.id), 'pack.uninstall': p => h.uninstallStarterPack(p.id),
   'publish.inspect': p => h.inspectPublish(p.cwd), 'publish.export': async p => { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], title: 'Choose where to save the clean share copy' }); if (r.canceled) return null; return { dest: r.filePaths[0], ...h.exportPublishCopy(p.cwd, r.filePaths[0]) }; },
@@ -149,7 +159,7 @@ function open(hidden = false) {
   win.once('ready-to-show', () => { if (!hidden) win?.show(); }); win.on('close', e => { if (win && !win.isMinimized()) writeJson(join(home, 'window.json'), win.getNormalBounds()); if (h.settings.background && !quitting) { e.preventDefault(); win?.hide(); } }); win.on('closed', () => { win = null; });
   win.webContents.setWindowOpenHandler(({ url }) => { web(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => { e.preventDefault(); web(e.url); });
-  win.webContents.on('will-frame-navigate', e => { if (!e.isMainFrame && !/^(apex-preview:|about:|blob:|data:|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/i.test(e.url)) { e.preventDefault(); web(e.url); } });
+  win.webContents.on('will-frame-navigate', e => { if (!e.isMainFrame && !/^(apex-preview:|about:blank$|blob:|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/i.test(e.url)) { e.preventDefault(); } });
   void win.loadURL('apex://app/index.html');
 }
 
@@ -163,7 +173,7 @@ else {
     session.defaultSession.setPermissionRequestHandler((_w, p, ok) => ok(p === 'clipboard-sanitized-write')); session.defaultSession.setPermissionCheckHandler((_w, p) => p === 'clipboard-sanitized-write');
     h = new Harness({ home, vault: new SafeVault(), emit }); h.custom.retireOldSkydive(); if (!h.settings.onboarded) h.custom.save({ onboarded: true });
     ipcMain.handle('apex', async (e, method: string, params: unknown) => {
-      if (e.senderFrame?.url && !e.senderFrame.url.startsWith('apex://app/')) throw new Error('Not allowed');
+      if (!e.senderFrame?.url?.startsWith('apex://app/')) throw new Error('Not allowed');
       const f = Object.hasOwn(API, method) ? API[method] : null; if (!f) throw new Error(`Unknown: ${method}`);
       try { return { ok: await f(params ?? {}) }; } catch (x: any) { return { error: x.message ?? String(x) }; }
     });

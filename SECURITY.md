@@ -58,7 +58,8 @@ Apex Harness executes AI-driven file operations, shell commands, web requests, a
 
 ### Important Limitations
 
-- **Not a sealed OS sandbox**: Policy checks inspect commands and paths before execution; complex shell scripts or already-approved build tools can perform arbitrary actions inside the user account. Use `Auto` mode only in trusted repositories with recoverable work.
+- **Not a sealed OS sandbox**: Policy checks inspect commands and paths before execution, and Live Bake-Off Arena workspace copies separate files on disk (excluding secrets, symlinks, and large assets) rather than providing OS/container process isolation. Complex shell scripts or already-approved build tools can perform arbitrary actions inside the user account. Use `Auto` mode only in trusted repositories with recoverable work.
+- **MCP server credentials**: Unlike provider API and search keys (encrypted in `vault.json`), custom MCP server `env` and `headers` values are currently stored in plain text inside `settings.json` (the UI explicitly warns before saving).
 - **Unsigned installer builds**: Self-built or community Windows installers are not code-signed unless signed by the distributor.
 - **Local Link token scope**: Any local process running under the same OS user account that can read `~/.apex-harness/link.json` can call Local Link endpoints within the configured `linkMode`. Turn off the Local Link in **Settings → Connections** if you do not use local companion integrations.
 

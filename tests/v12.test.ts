@@ -65,12 +65,13 @@ test('Live Bake-Off Arena: isolated parallel builds, secret exclusion, auto-chec
   // Adopt winner A and confirm Undo safety checkpoint reverts cleanly
   const adopted = await h.adoptArena(arena.id, finished.slots[0].sessionId);
   assert.equal(adopted.applied, 1);
+  assert.ok(adopted.sessionId);
   assert.equal(readFileSync(join(cwd, 'index.html'), 'utf8'), '<h1>Winner A</h1>');
   assert.equal(h.getArena(arena.id).winnerSessionId, finished.slots[0].sessionId);
 
-  const adoptMsg = h.get(adopted.sessionId).messages.at(-1)!;
+  const adoptMsg = h.get(adopted.sessionId!).messages.at(-1)!;
   assert.ok(adoptMsg.snap, 'adopted build should carry an Undo safety snapshot');
-  await h.undo(adopted.sessionId, adoptMsg.id);
+  await h.undo(adopted.sessionId!, adoptMsg.id);
   assert.equal(readFileSync(join(cwd, 'index.html'), 'utf8'), '<h1>Original</h1>');
 
   // Cleanup removes sandbox directories and arena sessions

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Clock, Eye, GitBranch, History, RotateCw, ShieldAlert, Undo2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Eye, GitBranch, History, RotateCw, ShieldAlert, Undo2, X } from 'lucide-react';
 import { bump, go, modelName, S, toast, tryCall, when } from './store.ts';
 import { Dot } from './bits.tsx';
 import type { Message, Session } from '../core/types.ts';
@@ -61,7 +61,9 @@ export function Timeline({ s }: { s: Session }) {
             <b>#{idx + 1}</b>
             <span>{m.snap?.files} file{m.snap?.files === 1 ? '' : 's'}</span>
             {m.verification?.status === 'pass' && <CheckCircle2 size={11} className="good" />}
-            {(m.verification?.status === 'warn' || m.verification?.status === 'fail') && <ShieldAlert size={11} className="warn" />}
+            {m.verification?.status === 'fail' && <ShieldAlert size={11} className="bad" />}
+            {m.verification?.status === 'warn' && <ShieldAlert size={11} className="warn" />}
+            {m.verification?.status === 'inconclusive' && <AlertCircle size={11} className="warn" />}
           </button>
         ))}
       </div>

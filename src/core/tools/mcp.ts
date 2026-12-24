@@ -3,7 +3,7 @@ import { cleanEnv, findProgram, Rpc, SECRET_ENV } from '../proc.ts';
 import type { McpServer } from '../types.ts';
 
 export interface McpTool { server: string; name: string; description: string; inputSchema: Record<string, unknown> }
-const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'APEX', version: '1.2.0' } };
+const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'APEX', version: '1.2.1' } };
 
 class HttpMcp {
   private id = 1; private session?: string; private s: McpServer;
@@ -17,7 +17,10 @@ class HttpMcp {
   }
   async notify(method: string) { await this.post({ jsonrpc: '2.0', method }, 10_000); }
   private async post(body: object, timeout: number) {
-    const res = await fetch(this.s.url!, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout), body: JSON.stringify(body), headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(this.session && { 'mcp-session-id': this.session }), ...this.s.headers } });
+    let target: URL;
+    try { target = new URL(this.s.url!); } catch { throw new Error('Invalid MCP server address.'); }
+    if (!/^https?:$/.test(target.protocol)) throw new Error('MCP server address must use http or https.');
+    const res = await fetch(target.href, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout), body: JSON.stringify(body), headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(this.session && { 'mcp-session-id': this.session }), ...this.s.headers } });
     if (!res.ok) throw new Error(`The server answered ${res.status}.`);
     this.session = res.headers.get('mcp-session-id') ?? this.session; return res;
   }

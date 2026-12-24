@@ -14,8 +14,10 @@ export interface RouteDecision {
   savedQuota?: boolean;
 }
 export interface Verification {
-  status: 'checking' | 'pass' | 'warn' | 'fail';
+  status: 'checking' | 'pass' | 'warn' | 'fail' | 'inconclusive';
   brain: Brain; summary: string; issues: string[]; checkedAt: number;
+  /** False when no second provider was available and the same provider checked its own work. */
+  independent?: boolean;
 }
 export interface ArenaSlot {
   slotId: string; sessionId: string; brain: Brain; sandboxCwd: string;
@@ -28,6 +30,9 @@ export interface Arena {
   id: string; title: string; prompt: string; sourceCwd: string; agentId: string; mode: Mode;
   check?: string; createdAt: number; updatedAt: number;
   baselineSnapId?: string; winnerSessionId?: string; adoptedAt?: number;
+  skippedLarge?: { path: string; size: number }[];
+  skippedSecrets?: number;
+  skippedSymlinks?: number;
   slots: ArenaSlot[];
 }
 

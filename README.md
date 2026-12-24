@@ -24,7 +24,7 @@
 
 Instead of locking your workflow to a single model vendor or CLI, Apex Harness wraps **subscription CLIs**, **Agent Client Protocol (ACP) agents**, **direct API services**, and **local model servers** behind one unified desktop interface, one deterministic approval policy, and one portable session format. A single conversation can switch between models mid-thread, compare multiple models side by side, delegate parallel read-only helper tasks, run multi-step review-gated workflows, and roll back file changes per reply.
 
-> **Current Status:** Active development (`v1.2.0`) — desktop workspace with **Windows x64**, **macOS**, and **Linux** packaging configured, and a cross-platform headless core engine verified by **80 automated tests** in CI on Windows and Linux.
+> **Current Status:** Active development (`v1.2.1`) — **Windows x64** is the verified desktop and installer platform (**macOS** and **Linux** packaging targets are configured/experimental and not yet verified on native hardware), backed by a cross-platform headless core engine verified by **85 automated tests** on Windows and Linux.
 
 ---
 
@@ -62,11 +62,11 @@ Apex Harness aims to provide a transparent, locally owned, extensible engineerin
 
 ## Implemented Features
 
-All capabilities below are implemented in the codebase and verified by the automated test suite (**80 tests** in `tests/`):
+All capabilities below are implemented in the codebase and verified by the automated test suite (**85 tests** in `tests/`):
 
 ### Signature Cross-Model Capabilities (New in 1.2)
-- **Live Bake-Off ("Arena")**: Give 2 to 4 different AIs the exact same build or bug-fix prompt. Apex Harness clones your trusted project into isolated sandboxes (excluding secrets and `node_modules`), runs all competitors in parallel, automatically scores each build against your check/test command, renders **side-by-side live interactive previews** (`apex-preview://<session-id>`), and lets you click **Keep This Winner** (with an automatic Undo safety backup) or **Combine Best Parts**.
-- **Rival Verification ("Trust, But Verify")**: Toggle automatic or on-demand independent auditing where a second AI from a *different* provider silently inspects real edited files in read-only `plan` mode for unfinished placeholders, broken claims, bugs, or security defects—displaying a clear **Verified / Issues Flagged** badge with a one-click **Send back to fix** button.
+- **Live Bake-Off ("Arena")**: Give 2 to 4 different AIs the exact same build or bug-fix prompt. Apex Harness clones your trusted project into separate workspace copies on disk (excluding secrets, symlinks, `node_modules`, and files > 8 MB; folder limit 4,000 files / 120 MB — file separation, not an OS/container process sandbox), runs all competitors in parallel, automatically scores each build against your check/test command, renders **side-by-side live interactive previews** (`apex-preview://<session-id>`), checks for concurrent edits or deletions before applying, and lets you click **Keep This Winner** (with an automatic Undo safety backup) or **Combine Best Parts**.
+- **Rival Verification ("Trust, But Verify")**: Toggle automatic or on-demand independent auditing where a second AI from a *different* provider inspects edited files in read-only `plan` mode for unfinished placeholders, broken claims, bugs, or obvious security issues. Uses fail-safe verdict parsing (`PASS`, `WARN`, `FAIL`, `INCONCLUSIVE` — empty, malformed, errored, or interrupted checks never pass) and offers a one-click **Send back to fix** button. *Rival Verification is an automated second-opinion check, not a guarantee of correctness or security.*
 - **Auto-Pilot Brain (Smart Router & Quota Stretcher)**: Select **Auto-Pilot** in the Brain Picker (`Quality`, `Balanced`, or `Save Limits / Free First`). A fast deterministic classifier routes quick tasks to fast/free/local models and hard work to your strongest models, shifts routine turns off plans exceeding your configurable quota threshold (default `80%`), explains every choice in plain English, and tracks quota-saving turns in the **Usage & Savings Dashboard**.
 - **Visual Time Machine & Plain-English Builder View**:
   - **Time Machine Bar**: Click any file-changing milestone along the top of a thread to see a plain-English summary, undo/redo, branch, or click **Preview This Moment** to interact with your project *as it existed at that historical checkpoint* (`apex-preview://snap.<session>.<snap>/`) without touching your live files on disk.
@@ -113,7 +113,7 @@ The following capabilities exist in the codebase with known platform or ecosyste
 
 - **Local Link Companion API (`src/core/link.ts`)**: A loopback-only (`127.0.0.1`) bearer-token HTTP API (`/v1/health`, `/v1/state`, `/v1/run`, `/v1/sessions/:id`, `/v1/sessions/:id/stop`, `/v1/automation`, `/v1/answer`) allowing local companion apps or scripts to launch sessions, monitor progress, and optionally submit approval responses (off by default). See [docs/local-link-api.md](docs/local-link-api.md).
 - **ApexSkydive Desktop Control (`src/core/skydive.ts`)**: Optional integration with the local Windows desktop-automation companion *ApexSkydive 1.5* (discovered via `FREEFALL_HOME` or `~/.freefall`). If ApexSkydive is not installed/running, this integration remains inactive and can be switched to **Off** in **Settings → Connections**.
-- **Cross-Platform Desktop Builds**: Windows x64 (`nsis`), macOS (`dmg`/`zip`, arm64 & x64), and Linux (`AppImage`/`deb`, x64) targets are configured in `package.json` (`npm run package`, `npm run package:mac`, `npm run package:linux`), with cross-platform terminal launching (`src/main/main.ts`). Windows dictation hotkey injection and optional ApexSkydive integration remain Windows-only.
+- **Cross-Platform Desktop Builds**: Windows x64 (`nsis`) is built and verified on Windows. macOS (`dmg`/`zip`, arm64 & x64) and Linux (`AppImage`/`deb`, x64) targets are configured in `package.json` (`npm run package:mac`, `npm run package:linux`) with cross-platform terminal launching (`src/main/main.ts`), but **have not yet been independently verified on native macOS or Linux desktop hardware**. Windows dictation hotkey injection and optional ApexSkydive integration remain Windows-only.
 
 ---
 
@@ -141,7 +141,7 @@ For the complete provider table, wire protocols, and environment variable names,
 - **npm**: bundled with Node.js (`npm 10+`)
 - **Operating System**:
   - **Windows 10 / 11 (x64)**: Primary tested desktop & installer packaging target
-  - **Linux / macOS**: Supported for headless core development, testing, and building from source (desktop packaging targets are planned)
+  - **Linux / macOS**: Supported for headless core development, testing, and building from source; desktop packaging targets are configured/experimental and not yet verified on native hardware
 - **Optional External CLIs**: Install and authenticate only the subscription CLIs or local runtimes you want to use (e.g., `claude`, `codex`, `agy`, `ollama`, etc.)
 
 ---
@@ -157,16 +157,16 @@ npm install
 npm start
 ```
 
-If Electron's binary was skipped by your npm configuration, install it once:
+If Electron's binary was skipped by your npm configuration (for example, npm 11 install-script restrictions), install it once:
 
 ```bash
-npx install-electron
+node node_modules/electron/install.js
 ```
 
 ### Build Desktop Installers
 
 ```bash
-npm run package        # Windows x64 NSIS installer (release/APEX-Harness-Setup-1.2.0.exe)
+npm run package        # Windows x64 NSIS installer (release/APEX-Harness-Setup-1.2.1.exe)
 npm run package:mac    # macOS arm64/x64 DMG + ZIP (run on macOS)
 npm run package:linux  # Linux x64 AppImage + deb (run on Linux)
 ```
@@ -313,10 +313,10 @@ Read [SECURITY.md](SECURITY.md) and [docs/security-model.md](docs/security-model
 
 Planned work is tracked in [ROADMAP.md](ROADMAP.md), including:
 
-- Cross-platform desktop packaging and verification (macOS DMG and Linux AppImage/deb)
-- Expanded provider compatibility tests and structured diagnostics/logging
-- Optional containerized/OS-sandboxed command execution profiles
-- Enhanced MCP management and skill registry workflows
+- Native hardware verification for macOS (`dmg`/`zip`) and Linux (`AppImage`/`deb`) desktop installers
+- Expanded provider compatibility tests across live endpoints and Claude Code `stream-json` turns
+- Optional containerized/OS-sandboxed command execution profiles beneath `src/core/policy.ts`
+- Encrypted storage for MCP server environment variables and headers
 - Code-signed installer releases
 
 ---

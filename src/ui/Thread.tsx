@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, Download, ExternalLink, FileDiff as FD, FileText, FolderOpen, GitBranch, Globe, MonitorPlay, PenLine, RotateCcw, RotateCw, ShieldAlert, ShieldCheck, Sparkles, TerminalSquare, Files, Undo2, Volume2, VolumeX, Wrench, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, Download, ExternalLink, FileDiff as FD, FileText, FolderOpen, GitBranch, Globe, MonitorPlay, PenLine, RotateCcw, RotateCw, ShieldAlert, ShieldCheck, Sparkles, TerminalSquare, Files, Undo2, Volume2, VolumeX, Wrench, X } from 'lucide-react';
 import { available, brainColor, bump, call, folder, go, hush, load, modelName, provider, S, save, short, speak, toast, tryCall, useStore, when, type PanelName } from './store.ts';
 import { BrainPicker, CopyButton, Diff, Dot, Markdown, Pop } from './bits.tsx'; import { Composer } from './Composer.tsx'; import { Timeline } from './Timeline.tsx';
 import { describeTool } from '../core/plain.ts';
@@ -23,20 +23,31 @@ function VerifyBadge({ s, m }: { s: Session; m: Message }) {
     return <div className="verify checking"><i className="spin" /><span><b>Rival Verification:</b> {modelName(v.brain)} is independently checking this work…</span></div>;
   }
   const good = v.status === 'pass';
+  const inconclusive = v.status === 'inconclusive';
+  const selfCheck = v.independent === false;
+  const heading = good
+    ? (selfCheck ? `Self-checked by ${modelName(v.brain)} (same provider)` : `Verified by ${modelName(v.brain)}`)
+    : inconclusive
+      ? `Verification inconclusive (${modelName(v.brain)})`
+      : v.status === 'warn'
+        ? (v.issues.length ? `${v.issues.length} warning${v.issues.length === 1 ? '' : 's'} from ${modelName(v.brain)}` : `Double-check suggested by ${modelName(v.brain)}`)
+        : `${v.issues.length || 1} issue${v.issues.length === 1 ? '' : 's'} flagged by ${modelName(v.brain)}`;
   return (
     <details className={`verify ${v.status}`} open={!good}>
       <summary>
-        {good ? <ShieldCheck size={14} className="good" /> : <ShieldAlert size={14} className={v.status === 'fail' ? 'bad' : 'warn'} />}
-        <b>{good ? `Verified by ${modelName(v.brain)}` : `${v.issues.length || 1} issue${v.issues.length === 1 ? '' : 's'} flagged by ${modelName(v.brain)}`}</b>
+        {good ? <ShieldCheck size={14} className="good" /> : inconclusive ? <AlertCircle size={14} className="warn" /> : <ShieldAlert size={14} className={v.status === 'fail' ? 'bad' : 'warn'} />}
+        <b>{heading}</b>
         <span>{v.summary}</span>
       </summary>
       <div className="verify-body">
         {!!v.issues.length && <ul>{v.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-        {!good && (
-          <div className="acts">
+        {good && <p className="hint">{selfCheck ? 'No second provider was configured, so the same provider checked its own work. Connect a second provider in Settings for independent cross-checking.' : 'Automated second-opinion check — helpful for catching mistakes, not a guarantee of correctness or security.'}</p>}
+        <div className="acts">
+          {!good && (!inconclusive || v.issues.length > 0) && (
             <button className="primary" onClick={() => void tryCall('verify.fix', { id: s.id, message: m.id })}><Wrench size={13} />Send back to fix</button>
-          </div>
-        )}
+          )}
+          <button className={inconclusive ? 'primary' : 'ghost'} onClick={() => void tryCall('verify.run', { id: s.id, message: m.id })}><RotateCw size={13} />{inconclusive ? 'Run verification again' : 'Re-verify'}</button>
+        </div>
       </div>
     </details>
   );
@@ -96,7 +107,7 @@ export function Messages({ id }: { id: string }) {
     else if (s.messages.some(m => m.id === mid)) { S.find = ''; bump(); }
   }, [st.find, s]);
   if (!s) return <div className="messages" />; let prev: string | undefined;
-  return <div className="messages" ref={box} onScroll={e => { const b = e.currentTarget, near = b.scrollHeight - b.scrollTop - b.clientHeight < 80; if (near) stick.current = true; else if (b.scrollTop < top.current - 2) stick.current = false; top.current = b.scrollTop; setAway(!near); }}><div className="rope" ref={rope}>{s.messages.map((m, i) => { const p = prev; if (m.brain) prev = m.brain.provider; const last = i === s.messages.length - 1; return <Turn key={m.id} s={s} m={m} prev={p} live={running && last && m.role === 'assistant'} v={last ? size : m.parts.length + (m.error ? 1 : 0) + (m.ms ?? 0) + (m.verification ? m.verification.checkedAt : 0) + (S.boot!.settings.viewMode === 'builder' ? 1 : 0)} />; })}</div>
+  return <div className="messages" ref={box} onScroll={e => { const b = e.currentTarget, near = b.scrollHeight - b.scrollTop - b.clientHeight < 80; if (near) stick.current = true; else if (b.scrollTop < top.current - 2) stick.current = false; top.current = b.scrollTop; setAway(!near); }}><div className="rope" ref={rope}>{s.messages.map((m, i) => { const p = prev; if (m.brain) prev = m.brain.provider; const last = i === s.messages.length - 1; return <Turn key={m.id} s={s} m={m} prev={p} live={running && last && m.role === 'assistant'} v={last ? size : m.parts.length + (m.error ? 1 : 0) + (m.ms ?? 0) + (m.verification ? m.verification.checkedAt + m.verification.status.length : 0) + (S.boot!.settings.viewMode === 'builder' ? 1 : 0)} />; })}</div>
     {away && <button className="down" aria-label="Go to the latest message" onClick={() => { stick.current = true; box.current!.scrollTo({ top: box.current!.scrollHeight, behavior: 'smooth' }); }}><ArrowDown size={16} /></button>}</div>;
 }
 export function Thread({ id }: { id: string }) {

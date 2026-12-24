@@ -72,10 +72,11 @@ async function fetchPage(address: string, r: TurnRequest): Promise<Out> {
   const firstLocal = privateHost(u.hostname); // a local address the user typed or approved
   for (let hop = 0; hop < 5; hop++) {
     if (!firstLocal && (privateHost(u.hostname) || (await lookup(u.hostname, { all: true })).some(x => privateHost(x.address)))) return bad('This address leads to your own network, so it was not opened.');
-    const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.any([r.signal, AbortSignal.timeout(25_000)]), headers: { 'user-agent': 'Mozilla/5.0 (compatible; APEX/1.1)', accept: 'text/html,text/plain,application/json;q=0.9' } });
+    const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.any([r.signal, AbortSignal.timeout(25_000)]), headers: { 'user-agent': 'Mozilla/5.0 (compatible; APEX/1.2)', accept: 'text/html,text/plain,application/json;q=0.9' } });
     const next = res.status >= 300 && res.status < 400 && res.headers.get('location');
     if (next) {
       const to = new URL(next, u);
+      if (!/^https?:$/.test(to.protocol)) return bad('Redirect used an unsupported protocol.');
       if (to.host !== u.host) { const d = await r.approve({ tool: 'read_web_page', kind: 'fetch', title: `Follow a redirect to ${to.host}`, url: to.href }); if (!d.allow) return { status: 'denied', output: d.reason ?? 'The user declined the redirect.' }; }
       u = to; continue;
     }
